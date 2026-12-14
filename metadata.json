@@ -1,0 +1,6 @@
+{
+  "name": "JP Traders GST Inventory & Billing",
+  "description": "GST-compliant inventory, purchase, sales, invoicing, and business accounting management system for JP Traders (Andhra Pradesh, State Code 37).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

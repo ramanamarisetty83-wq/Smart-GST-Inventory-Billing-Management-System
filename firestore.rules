@@ -1,0 +1,802 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Core Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedOwner() {
+      return isSignedIn() && (request.auth.token.email == 'vishnumarisetty02@gmail.com' || request.auth.token.email == 'necai2507@gmail.com');
+    }
+
+    function hasActiveRoleDoc() {
+      return isSignedIn() && exists(/databases/$(database)/documents/staff_roles/$(request.auth.uid));
+    }
+
+    function getRoleDoc() {
+      return get(/databases/$(database)/documents/staff_roles/$(request.auth.uid)).data;
+    }
+
+    function isAdmin() {
+      return isBootstrappedOwner() || (hasActiveRoleDoc() && getRoleDoc().active == true && getRoleDoc().role == 'admin');
+    }
+
+    function isTeamMember() {
+      return isAdmin() || (hasActiveRoleDoc() && getRoleDoc().active == true && (getRoleDoc().role == 'staff' || getRoleDoc().role == 'admin'));
+    }
+
+    function isNonEmptyStr(v, maxLen) {
+      return v is string && v.size() >= 1 && v.size() <= maxLen;
+    }
+
+    function isOptStr(v, maxLen) {
+      return v is string && v.size() <= maxLen;
+    }
+
+    function isNum(v) {
+      return v is int || v is float;
+    }
+
+    function isNonNeg(v) {
+      return (v is int || v is float) && v >= 0;
+    }
+
+    function isBusinessScoped(d) {
+      return d.businessId == 'jp_traders';
+    }
+
+    // --- Validation Helpers ---
+    function isValidBusiness(d) {
+      return d.keys().hasAll([
+        'businessId', 'businessName', 'country', 'registrationState', 'gstRegistrationType',
+        'gstStateCode', 'currency', 'currencySymbol', 'billingType', 'gstin', 'address',
+        'phone', 'email', 'logoDataUrl', 'bankName', 'bankAccountNo', 'bankIfsc', 'bankBranch',
+        'invoiceSignatureText', 'financialYear', 'invoiceSeriesPrefix', 'nextInvoiceNumber',
+        'nextPurchaseNumber', 'nextCreditNoteNumber', 'nextDebitNoteNumber', 'nextReturnNumber', 'updatedAt'
+      ]) && d.keys().hasOnly([
+        'businessId', 'businessName', 'country', 'registrationState', 'gstRegistrationType',
+        'gstStateCode', 'currency', 'currencySymbol', 'billingType', 'gstin', 'address',
+        'phone', 'email', 'logoDataUrl', 'bankName', 'bankAccountNo', 'bankIfsc', 'bankBranch',
+        'invoiceSignatureText', 'financialYear', 'invoiceSeriesPrefix', 'nextInvoiceNumber',
+        'nextPurchaseNumber', 'nextCreditNoteNumber', 'nextDebitNoteNumber', 'nextReturnNumber', 'updatedAt'
+      ])
+      && isBusinessScoped(d)
+      && isNonEmptyStr(d.businessName, 150)
+      && isNonEmptyStr(d.country, 64)
+      && isNonEmptyStr(d.registrationState, 80)
+      && isNonEmptyStr(d.gstRegistrationType, 80)
+      && d.gstStateCode is string && d.gstStateCode.matches('^[0-9]{2}$')
+      && isNonEmptyStr(d.currency, 8)
+      && isNonEmptyStr(d.currencySymbol, 4)
+      && isNonEmptyStr(d.billingType, 64)
+      && isOptStr(d.gstin, 15)
+      && isOptStr(d.address, 500)
+      && isOptStr(d.phone, 30)
+      && isOptStr(d.email, 120)
+      && isOptStr(d.logoDataUrl, 200000)
+      && isOptStr(d.bankName, 120)
+      && isOptStr(d.bankAccountNo, 40)
+      && isOptStr(d.bankIfsc, 20)
+      && isOptStr(d.bankBranch, 120)
+      && isOptStr(d.invoiceSignatureText, 120)
+      && isNonEmptyStr(d.financialYear, 16)
+      && isNonEmptyStr(d.invoiceSeriesPrefix, 30)
+      && d.nextInvoiceNumber is int && d.nextInvoiceNumber >= 1
+      && d.nextPurchaseNumber is int && d.nextPurchaseNumber >= 1
+      && d.nextCreditNoteNumber is int && d.nextCreditNoteNumber >= 1
+      && d.nextDebitNoteNumber is int && d.nextDebitNoteNumber >= 1
+      && d.nextReturnNumber is int && d.nextReturnNumber >= 1;
+    }
+
+    function isValidUser(d) {
+      return d.keys().hasAll(['uid', 'email', 'displayName', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['uid', 'email', 'displayName', 'createdAt', 'updatedAt'])
+        && isNonEmptyStr(d.uid, 128)
+        && isNonEmptyStr(d.email, 150)
+        && isNonEmptyStr(d.displayName, 120);
+    }
+
+    function isValidStaffRole(d) {
+      return d.keys().hasAll(['uid', 'email', 'displayName', 'role', 'active', 'updatedAt'])
+        && d.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'active', 'inviteId', 'updatedAt'])
+        && isNonEmptyStr(d.uid, 128)
+        && isNonEmptyStr(d.email, 150)
+        && isNonEmptyStr(d.displayName, 120)
+        && (d.role == 'admin' || d.role == 'staff')
+        && d.active is bool
+        && (!('inviteId' in d) || isOptStr(d.inviteId, 128));
+    }
+
+    function isValidStaffInvite(d) {
+      return d.keys().hasAll(['businessId', 'email', 'displayName', 'role', 'active', 'invitedBy', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['businessId', 'email', 'displayName', 'role', 'active', 'invitedBy', 'createdAt', 'updatedAt'])
+        && isBusinessScoped(d)
+        && isNonEmptyStr(d.email, 150)
+        && isNonEmptyStr(d.displayName, 120)
+        && (d.role == 'admin' || d.role == 'staff')
+        && d.active is bool
+        && isNonEmptyStr(d.invitedBy, 128);
+    }
+
+    function isValidCategory(d) {
+      return d.keys().hasAll(['businessId', 'name', 'description', 'active', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['businessId', 'name', 'description', 'active', 'createdAt', 'updatedAt'])
+        && isBusinessScoped(d)
+        && isNonEmptyStr(d.name, 100)
+        && isOptStr(d.description, 300)
+        && d.active is bool;
+    }
+
+    function isValidProduct(d) {
+      return d.keys().hasAll([
+        'businessId', 'productCode', 'name', 'categoryId', 'categoryName', 'barcode', 'hsnCode',
+        'unit', 'purchasePrice', 'sellingPrice', 'gstRate', 'taxInclusive', 'openingStock',
+        'purchasedQty', 'soldQty', 'salesReturnedQty', 'purchaseReturnedQty', 'adjustmentQty',
+        'currentStock', 'minStockLevel', 'active', 'createdAt', 'updatedAt'
+      ]) && d.keys().hasOnly([
+        'businessId', 'productCode', 'name', 'categoryId', 'categoryName', 'barcode', 'hsnCode',
+        'unit', 'purchasePrice', 'sellingPrice', 'gstRate', 'taxInclusive', 'openingStock',
+        'purchasedQty', 'soldQty', 'salesReturnedQty', 'purchaseReturnedQty', 'adjustmentQty',
+        'currentStock', 'minStockLevel', 'active', 'createdAt', 'updatedAt'
+      ])
+      && isBusinessScoped(d)
+      && isNonEmptyStr(d.productCode, 40)
+      && isNonEmptyStr(d.name, 200)
+      && isOptStr(d.categoryId, 128)
+      && isNonEmptyStr(d.categoryName, 100)
+      && isOptStr(d.barcode, 64)
+      && isNonEmptyStr(d.hsnCode, 16)
+      && isNonEmptyStr(d.unit, 24)
+      && isNonNeg(d.purchasePrice)
+      && isNonNeg(d.sellingPrice)
+      && isNonNeg(d.gstRate) && d.gstRate <= 28
+      && d.taxInclusive is bool
+      && isNonNeg(d.openingStock)
+      && isNonNeg(d.purchasedQty)
+      && isNonNeg(d.soldQty)
+      && isNonNeg(d.salesReturnedQty)
+      && isNonNeg(d.purchaseReturnedQty)
+      && isNum(d.adjustmentQty)
+      && isNum(d.currentStock)
+      && isNonNeg(d.minStockLevel)
+      && d.active is bool;
+    }
+
+    function isValidCustomer(d) {
+      return d.keys().hasAll([
+        'businessId', 'name', 'phone', 'email', 'address', 'gstin', 'state', 'stateCode',
+        'customerType', 'totalPurchases', 'pendingBalance', 'active', 'createdAt', 'updatedAt'
+      ]) && d.keys().hasOnly([
+        'businessId', 'name', 'phone', 'email', 'address', 'gstin', 'state', 'stateCode',
+        'customerType', 'totalPurchases', 'pendingBalance', 'active', 'createdAt', 'updatedAt'
+      ])
+      && isBusinessScoped(d)
+      && isNonEmptyStr(d.name, 150)
+      && isOptStr(d.phone, 30)
+      && isOptStr(d.email, 150)
+      && isOptStr(d.address, 400)
+      && isOptStr(d.gstin, 15)
+      && isNonEmptyStr(d.state, 80)
+      && d.stateCode is string && d.stateCode.matches('^[0-9]{2}$')
+      && (d.customerType == 'registered' || d.customerType == 'unregistered')
+      && isNonNeg(d.totalPurchases)
+      && isNum(d.pendingBalance)
+      && d.active is bool;
+    }
+
+    function isValidSupplier(d) {
+      return d.keys().hasAll([
+        'businessId', 'name', 'contactNumber', 'email', 'address', 'gstin', 'state', 'stateCode',
+        'totalPurchases', 'outstandingBalance', 'active', 'createdAt', 'updatedAt'
+      ]) && d.keys().hasOnly([
+        'businessId', 'name', 'contactNumber', 'email', 'address', 'gstin', 'state', 'stateCode',
+        'totalPurchases', 'outstandingBalance', 'active', 'createdAt', 'updatedAt'
+      ])
+      && isBusinessScoped(d)
+      && isNonEmptyStr(d.name, 150)
+      && isOptStr(d.contactNumber, 30)
+      && isOptStr(d.email, 150)
+      && isOptStr(d.address, 400)
+      && isOptStr(d.gstin, 15)
+      && isNonEmptyStr(d.state, 80)
+      && d.stateCode is string && d.stateCode.matches('^[0-9]{2}$')
+      && isNonNeg(d.totalPurchases)
+      && isNum(d.outstandingBalance)
+      && d.active is bool;
+    }
+
+    function isValidPurchase(d) {
+      return d.keys().hasAll([
+        'businessId', 'purchaseNumber', 'supplierId', 'supplierName', 'supplierGstin',
+        'supplierState', 'supplierStateCode', 'supplierInvoiceNo', 'purchaseDate', 'supplyType',
+        'itemCount', 'subtotal', 'discountTotal', 'taxableValue', 'cgstTotal', 'sgstTotal',
+        'igstTotal', 'roundOff', 'grandTotal', 'paidAmount', 'balanceDue', 'paymentStatus',
+        'status', 'notes', 'createdBy', 'createdAt', 'updatedAt'
+      ]) && d.keys().hasOnly([
+        'businessId', 'purchaseNumber', 'supplierId', 'supplierName', 'supplierGstin',
+        'supplierState', 'supplierStateCode', 'supplierInvoiceNo', 'purchaseDate', 'supplyType',
+        'itemCount', 'subtotal', 'discountTotal', 'taxableValue', 'cgstTotal', 'sgstTotal',
+        'igstTotal', 'roundOff', 'grandTotal', 'paidAmount', 'balanceDue', 'paymentStatus',
+        'status', 'notes', 'createdBy', 'createdAt', 'updatedAt'
+      ])
+      && isBusinessScoped(d)
+      && isNonEmptyStr(d.purchaseNumber, 60)
+      && isNonEmptyStr(d.supplierId, 128)
+      && isNonEmptyStr(d.supplierName, 150)
+      && isOptStr(d.supplierGstin, 15)
+      && isNonEmptyStr(d.supplierState, 80)
+      && d.supplierStateCode is string && d.supplierStateCode.matches('^[0-9]{2}$')
+      && isNonEmptyStr(d.supplierInvoiceNo, 60)
+      && isNonEmptyStr(d.purchaseDate, 20)
+      && (d.supplyType == 'intra' || d.supplyType == 'inter')
+      && d.itemCount is int && d.itemCount >= 1
+      && isNonNeg(d.subtotal) && isNonNeg(d.discountTotal) && isNonNeg(d.taxableValue)
+      && isNonNeg(d.cgstTotal) && isNonNeg(d.sgstTotal) && isNonNeg(d.igstTotal)
+      && isNum(d.roundOff) && isNonNeg(d.grandTotal)
+      && isNonNeg(d.paidAmount) && isNum(d.balanceDue)
+      && (d.paymentStatus == 'paid' || d.paymentStatus == 'partial' || d.paymentStatus == 'unpaid')
+      && (d.status == 'active' || d.status == 'cancelled')
+      && isOptStr(d.notes, 500)
+      && isNonEmptyStr(d.createdBy, 128);
+    }
+
+    function isValidPurchaseItem(d, purchaseId) {
+      return d.keys().hasAll([
+        'businessId', 'purchaseId', 'productId', 'productName', 'hsnCode', 'unit',
+        'quantity', 'rate', 'discountPercent', 'discountAmount', 'taxableValue',
+        'gstRate', 'cgstAmount', 'sgstAmount', 'igstAmount', 'totalAmount'
+      ]) && d.keys().hasOnly([
+        'businessId', 'purchaseId', 'productId', 'productName', 'hsnCode', 'unit',
+        'quantity', 'rate', 'discountPercent', 'discountAmount', 'taxableValue',
+        'gstRate', 'cgstAmount', 'sgstAmount', 'igstAmount', 'totalAmount'
+      ])
+      && isBusinessScoped(d)
+      && d.purchaseId == purchaseId
+      && isNonEmptyStr(d.productId, 128)
+      && isNonEmptyStr(d.productName, 200)
+      && isNonEmptyStr(d.hsnCode, 16)
+      && isNonEmptyStr(d.unit, 24)
+      && isNum(d.quantity) && d.quantity > 0
+      && isNonNeg(d.rate) && isNonNeg(d.discountPercent) && isNonNeg(d.discountAmount)
+      && isNonNeg(d.taxableValue) && isNonNeg(d.gstRate)
+      && isNonNeg(d.cgstAmount) && isNonNeg(d.sgstAmount) && isNonNeg(d.igstAmount)
+      && isNonNeg(d.totalAmount);
+    }
+
+    function isValidSale(d) {
+      return d.keys().hasAll([
+        'businessId', 'invoiceNumber', 'invoiceDate', 'customerId', 'customerName',
+        'customerPhone', 'customerAddress', 'customerGstin', 'placeOfSupplyState',
+        'placeOfSupplyCode', 'supplyType', 'pricingMode', 'itemCount', 'subtotal',
+        'discountTotal', 'taxableValue', 'cgstTotal', 'sgstTotal', 'igstTotal',
+        'roundOff', 'grandTotal', 'costTotal', 'amountInWords', 'paidAmount', 'balanceDue',
+        'paymentMethod', 'paymentStatus', 'status', 'cancellationReason',
+        'adminOverrideUsed', 'printCount', 'createdBy', 'createdAt', 'updatedAt'
+      ]) && d.keys().hasOnly([
+        'businessId', 'invoiceNumber', 'invoiceDate', 'customerId', 'customerName',
+        'customerPhone', 'customerAddress', 'customerGstin', 'placeOfSupplyState',
+        'placeOfSupplyCode', 'supplyType', 'pricingMode', 'itemCount', 'subtotal',
+        'discountTotal', 'taxableValue', 'cgstTotal', 'sgstTotal', 'igstTotal',
+        'roundOff', 'grandTotal', 'costTotal', 'amountInWords', 'paidAmount', 'balanceDue',
+        'paymentMethod', 'paymentStatus', 'status', 'cancellationReason',
+        'adminOverrideUsed', 'printCount', 'createdBy', 'createdAt', 'updatedAt'
+      ])
+      && isBusinessScoped(d)
+      && isNonEmptyStr(d.invoiceNumber, 60)
+      && isNonEmptyStr(d.invoiceDate, 20)
+      && isOptStr(d.customerId, 128)
+      && isNonEmptyStr(d.customerName, 150)
+      && isOptStr(d.customerPhone, 30)
+      && isOptStr(d.customerAddress, 400)
+      && isOptStr(d.customerGstin, 15)
+      && isNonEmptyStr(d.placeOfSupplyState, 80)
+      && d.placeOfSupplyCode is string && d.placeOfSupplyCode.matches('^[0-9]{2}$')
+      && (d.supplyType == 'intra' || d.supplyType == 'inter')
+      && (d.pricingMode == 'exclusive' || d.pricingMode == 'inclusive')
+      && d.itemCount is int && d.itemCount >= 1
+      && isNonNeg(d.subtotal) && isNonNeg(d.discountTotal) && isNonNeg(d.taxableValue)
+      && isNonNeg(d.cgstTotal) && isNonNeg(d.sgstTotal) && isNonNeg(d.igstTotal)
+      && isNum(d.roundOff) && isNonNeg(d.grandTotal) && isNonNeg(d.costTotal)
+      && isNonEmptyStr(d.amountInWords, 300)
+      && isNonNeg(d.paidAmount) && isNum(d.balanceDue)
+      && (d.paymentMethod == 'cash' || d.paymentMethod == 'upi' || d.paymentMethod == 'card' || d.paymentMethod == 'credit')
+      && (d.paymentStatus == 'paid' || d.paymentStatus == 'partial' || d.paymentStatus == 'unpaid')
+      && (d.status == 'finalized' || d.status == 'cancelled')
+      && isOptStr(d.cancellationReason, 300)
+      && d.adminOverrideUsed is bool
+      && d.printCount is int && d.printCount >= 0
+      && isNonEmptyStr(d.createdBy, 128);
+    }
+
+    function isValidSaleItem(d, saleId) {
+      return d.keys().hasAll([
+        'businessId', 'saleId', 'productId', 'productName', 'hsnCode', 'unit',
+        'quantity', 'rate', 'purchaseCost', 'discountPercent', 'discountAmount',
+        'taxableValue', 'gstRate', 'cgstAmount', 'sgstAmount', 'igstAmount', 'totalAmount'
+      ]) && d.keys().hasOnly([
+        'businessId', 'saleId', 'productId', 'productName', 'hsnCode', 'unit',
+        'quantity', 'rate', 'purchaseCost', 'discountPercent', 'discountAmount',
+        'taxableValue', 'gstRate', 'cgstAmount', 'sgstAmount', 'igstAmount', 'totalAmount'
+      ])
+      && isBusinessScoped(d)
+      && d.saleId == saleId
+      && isNonEmptyStr(d.productId, 128)
+      && isNonEmptyStr(d.productName, 200)
+      && isNonEmptyStr(d.hsnCode, 16)
+      && isNonEmptyStr(d.unit, 24)
+      && isNum(d.quantity) && d.quantity > 0
+      && isNonNeg(d.rate) && isNonNeg(d.purchaseCost)
+      && isNonNeg(d.discountPercent) && isNonNeg(d.discountAmount)
+      && isNonNeg(d.taxableValue) && isNonNeg(d.gstRate)
+      && isNonNeg(d.cgstAmount) && isNonNeg(d.sgstAmount) && isNonNeg(d.igstAmount)
+      && isNonNeg(d.totalAmount);
+    }
+
+    function isValidStockMovement(d) {
+      return d.keys().hasAll([
+        'businessId', 'productId', 'productName', 'productCode', 'movementType',
+        'quantityDelta', 'previousStock', 'newStock', 'referenceType', 'referenceId',
+        'referenceNumber', 'reason', 'createdBy', 'createdAt'
+      ]) && d.keys().hasOnly([
+        'businessId', 'productId', 'productName', 'productCode', 'movementType',
+        'quantityDelta', 'previousStock', 'newStock', 'referenceType', 'referenceId',
+        'referenceNumber', 'reason', 'createdBy', 'createdAt'
+      ])
+      && isBusinessScoped(d)
+      && isNonEmptyStr(d.productId, 128)
+      && isNonEmptyStr(d.productName, 200)
+      && isNonEmptyStr(d.productCode, 40)
+      && (d.movementType in ['opening', 'purchase', 'sale', 'sales_return', 'purchase_return', 'adjustment', 'sale_cancel', 'verification'])
+      && isNum(d.quantityDelta) && isNum(d.previousStock) && isNum(d.newStock)
+      && isOptStr(d.referenceType, 40)
+      && isOptStr(d.referenceId, 128)
+      && isOptStr(d.referenceNumber, 80)
+      && isOptStr(d.reason, 300)
+      && isNonEmptyStr(d.createdBy, 128);
+    }
+
+    function isValidPayment(d) {
+      return d.keys().hasAll([
+        'businessId', 'partyType', 'partyId', 'partyName', 'referenceType',
+        'referenceId', 'referenceNumber', 'amount', 'paymentMethod', 'paymentDate',
+        'notes', 'createdBy', 'createdAt'
+      ]) && d.keys().hasOnly([
+        'businessId', 'partyType', 'partyId', 'partyName', 'referenceType',
+        'referenceId', 'referenceNumber', 'amount', 'paymentMethod', 'paymentDate',
+        'notes', 'createdBy', 'createdAt'
+      ])
+      && isBusinessScoped(d)
+      && (d.partyType == 'customer' || d.partyType == 'supplier')
+      && isNonEmptyStr(d.partyId, 128)
+      && isNonEmptyStr(d.partyName, 150)
+      && (d.referenceType == 'sale' || d.referenceType == 'purchase' || d.referenceType == 'settlement')
+      && isOptStr(d.referenceId, 128)
+      && isOptStr(d.referenceNumber, 80)
+      && isNum(d.amount) && d.amount > 0
+      && (d.paymentMethod in ['cash', 'upi', 'card', 'bank_transfer'])
+      && isNonEmptyStr(d.paymentDate, 20)
+      && isOptStr(d.notes, 300)
+      && isNonEmptyStr(d.createdBy, 128);
+    }
+
+    function isValidReturn(d) {
+      return d.keys().hasAll([
+        'businessId', 'returnNumber', 'returnType', 'referenceId', 'referenceNumber',
+        'partyId', 'partyName', 'returnDate', 'supplyType', 'taxableValue',
+        'cgstTotal', 'sgstTotal', 'igstTotal', 'totalAmount', 'reason', 'createdBy', 'createdAt'
+      ]) && d.keys().hasOnly([
+        'businessId', 'returnNumber', 'returnType', 'referenceId', 'referenceNumber',
+        'partyId', 'partyName', 'returnDate', 'supplyType', 'taxableValue',
+        'cgstTotal', 'sgstTotal', 'igstTotal', 'totalAmount', 'reason', 'createdBy', 'createdAt'
+      ])
+      && isBusinessScoped(d)
+      && isNonEmptyStr(d.returnNumber, 60)
+      && (d.returnType == 'sales_return' || d.returnType == 'purchase_return')
+      && isNonEmptyStr(d.referenceId, 128)
+      && isNonEmptyStr(d.referenceNumber, 60)
+      && isOptStr(d.partyId, 128)
+      && isNonEmptyStr(d.partyName, 150)
+      && isNonEmptyStr(d.returnDate, 20)
+      && (d.supplyType == 'intra' || d.supplyType == 'inter')
+      && isNonNeg(d.taxableValue) && isNonNeg(d.cgstTotal) && isNonNeg(d.sgstTotal) && isNonNeg(d.igstTotal)
+      && isNonNeg(d.totalAmount)
+      && isOptStr(d.reason, 300)
+      && isNonEmptyStr(d.createdBy, 128);
+    }
+
+    function isValidReturnItem(d, returnId) {
+      return d.keys().hasAll([
+        'businessId', 'returnId', 'productId', 'productName', 'quantity', 'rate', 'gstRate', 'taxableValue', 'totalAmount'
+      ]) && d.keys().hasOnly([
+        'businessId', 'returnId', 'productId', 'productName', 'quantity', 'rate', 'gstRate', 'taxableValue', 'totalAmount'
+      ])
+      && isBusinessScoped(d)
+      && d.returnId == returnId
+      && isNonEmptyStr(d.productId, 128)
+      && isNonEmptyStr(d.productName, 200)
+      && isNum(d.quantity) && d.quantity > 0
+      && isNonNeg(d.rate) && isNonNeg(d.gstRate) && isNonNeg(d.taxableValue) && isNonNeg(d.totalAmount);
+    }
+
+    function isValidExpense(d) {
+      return d.keys().hasAll([
+        'businessId', 'expenseDate', 'category', 'description', 'vendorName',
+        'amount', 'gstAmount', 'paymentMethod', 'referenceNo', 'createdBy', 'createdAt', 'updatedAt'
+      ]) && d.keys().hasOnly([
+        'businessId', 'expenseDate', 'category', 'description', 'vendorName',
+        'amount', 'gstAmount', 'paymentMethod', 'referenceNo', 'createdBy', 'createdAt', 'updatedAt'
+      ])
+      && isBusinessScoped(d)
+      && isNonEmptyStr(d.expenseDate, 20)
+      && isNonEmptyStr(d.category, 80)
+      && isNonEmptyStr(d.description, 300)
+      && isOptStr(d.vendorName, 150)
+      && isNum(d.amount) && d.amount > 0
+      && isNonNeg(d.gstAmount)
+      && (d.paymentMethod in ['cash', 'upi', 'card', 'bank_transfer'])
+      && isOptStr(d.referenceNo, 60)
+      && isNonEmptyStr(d.createdBy, 128);
+    }
+
+    function isValidCreditNote(d) {
+      return d.keys().hasAll([
+        'businessId', 'noteNumber', 'noteDate', 'saleId', 'invoiceNumber', 'customerId',
+        'customerName', 'customerGstin', 'placeOfSupplyCode', 'supplyType', 'taxableValue',
+        'cgstTotal', 'sgstTotal', 'igstTotal', 'totalAmount', 'reason', 'createdBy', 'createdAt'
+      ]) && d.keys().hasOnly([
+        'businessId', 'noteNumber', 'noteDate', 'saleId', 'invoiceNumber', 'customerId',
+        'customerName', 'customerGstin', 'placeOfSupplyCode', 'supplyType', 'taxableValue',
+        'cgstTotal', 'sgstTotal', 'igstTotal', 'totalAmount', 'reason', 'createdBy', 'createdAt'
+      ])
+      && isBusinessScoped(d)
+      && isNonEmptyStr(d.noteNumber, 60)
+      && isNonEmptyStr(d.noteDate, 20)
+      && isNonEmptyStr(d.saleId, 128)
+      && isNonEmptyStr(d.invoiceNumber, 60)
+      && isOptStr(d.customerId, 128)
+      && isNonEmptyStr(d.customerName, 150)
+      && isOptStr(d.customerGstin, 15)
+      && d.placeOfSupplyCode is string && d.placeOfSupplyCode.matches('^[0-9]{2}$')
+      && (d.supplyType == 'intra' || d.supplyType == 'inter')
+      && isNonNeg(d.taxableValue) && isNonNeg(d.cgstTotal) && isNonNeg(d.sgstTotal) && isNonNeg(d.igstTotal)
+      && isNonNeg(d.totalAmount)
+      && isOptStr(d.reason, 300)
+      && isNonEmptyStr(d.createdBy, 128);
+    }
+
+    function isValidDebitNote(d) {
+      return d.keys().hasAll([
+        'businessId', 'noteNumber', 'noteDate', 'purchaseId', 'purchaseNumber', 'supplierId',
+        'supplierName', 'supplierGstin', 'supplyType', 'taxableValue',
+        'cgstTotal', 'sgstTotal', 'igstTotal', 'totalAmount', 'reason', 'createdBy', 'createdAt'
+      ]) && d.keys().hasOnly([
+        'businessId', 'noteNumber', 'noteDate', 'purchaseId', 'purchaseNumber', 'supplierId',
+        'supplierName', 'supplierGstin', 'supplyType', 'taxableValue',
+        'cgstTotal', 'sgstTotal', 'igstTotal', 'totalAmount', 'reason', 'createdBy', 'createdAt'
+      ])
+      && isBusinessScoped(d)
+      && isNonEmptyStr(d.noteNumber, 60)
+      && isNonEmptyStr(d.noteDate, 20)
+      && isNonEmptyStr(d.purchaseId, 128)
+      && isNonEmptyStr(d.purchaseNumber, 60)
+      && isNonEmptyStr(d.supplierId, 128)
+      && isNonEmptyStr(d.supplierName, 150)
+      && isOptStr(d.supplierGstin, 15)
+      && (d.supplyType == 'intra' || d.supplyType == 'inter')
+      && isNonNeg(d.taxableValue) && isNonNeg(d.cgstTotal) && isNonNeg(d.sgstTotal) && isNonNeg(d.igstTotal)
+      && isNonNeg(d.totalAmount)
+      && isOptStr(d.reason, 300)
+      && isNonEmptyStr(d.createdBy, 128);
+    }
+
+    function isValidAuditLog(d) {
+      return d.keys().hasAll([
+        'businessId', 'actorUid', 'actorEmail', 'actorRole', 'action', 'entityType', 'entityId', 'summary', 'createdAt'
+      ]) && d.keys().hasOnly([
+        'businessId', 'actorUid', 'actorEmail', 'actorRole', 'action', 'entityType', 'entityId', 'summary', 'createdAt'
+      ])
+      && isBusinessScoped(d)
+      && d.actorUid == request.auth.uid
+      && isNonEmptyStr(d.actorEmail, 150)
+      && isNonEmptyStr(d.actorRole, 24)
+      && isNonEmptyStr(d.action, 80)
+      && isNonEmptyStr(d.entityType, 60)
+      && isNonEmptyStr(d.entityId, 128)
+      && isNonEmptyStr(d.summary, 400);
+    }
+
+    function isValidInvoiceLock(d) {
+      return d.keys().hasAll(['businessId', 'documentType', 'documentNumber', 'referenceId', 'createdAt'])
+        && d.keys().hasOnly(['businessId', 'documentType', 'documentNumber', 'referenceId', 'createdAt'])
+        && isBusinessScoped(d)
+        && (d.documentType in ['sale', 'purchase', 'credit_note', 'debit_note', 'return'])
+        && isNonEmptyStr(d.documentNumber, 60)
+        && isNonEmptyStr(d.referenceId, 128);
+    }
+
+    // --- Collection Rules ---
+
+    match /businesses/{businessId} {
+      allow get: if isValidId(businessId) && isTeamMember() && businessId == 'jp_traders';
+      allow list: if isTeamMember() && isBusinessScoped(existing());
+      allow create: if isValidId(businessId) && businessId == 'jp_traders' && isAdmin()
+        && isValidBusiness(incoming()) && incoming().updatedAt == request.time;
+      allow update: if isValidId(businessId) && businessId == 'jp_traders' && isValidBusiness(incoming())
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isTeamMember()
+            && incoming().nextInvoiceNumber >= existing().nextInvoiceNumber
+            && incoming().nextPurchaseNumber >= existing().nextPurchaseNumber
+            && incoming().nextCreditNoteNumber >= existing().nextCreditNoteNumber
+            && incoming().nextDebitNoteNumber >= existing().nextDebitNoteNumber
+            && incoming().nextReturnNumber >= existing().nextReturnNumber
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'nextInvoiceNumber', 'nextPurchaseNumber', 'nextCreditNoteNumber', 'nextDebitNoteNumber', 'nextReturnNumber', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (userId == request.auth.uid || isAdmin());
+      allow list: if isAdmin() && existing().uid is string;
+      allow create: if isValidId(userId) && isSignedIn() && userId == request.auth.uid
+        && isValidUser(incoming()) && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isSignedIn() && (userId == request.auth.uid || isAdmin())
+        && isValidUser(incoming()) && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /staff_roles/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (userId == request.auth.uid || isAdmin());
+      allow list: if isAdmin() && existing().uid is string;
+      allow create: if isValidId(userId) && isValidStaffRole(incoming()) && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isSignedIn() && userId == request.auth.uid && incoming().uid == request.auth.uid
+            && incoming().email == request.auth.token.email
+            && ('inviteId' in incoming()) && isValidId(incoming().inviteId)
+            && exists(/databases/$(database)/documents/staff_invites/$(incoming().inviteId))
+            && get(/databases/$(database)/documents/staff_invites/$(incoming().inviteId)).data.active == true
+            && get(/databases/$(database)/documents/staff_invites/$(incoming().inviteId)).data.email == request.auth.token.email
+            && incoming().role == get(/databases/$(database)/documents/staff_invites/$(incoming().inviteId)).data.role
+            && incoming().active == true
+          )
+        );
+      allow update: if isValidId(userId) && isAdmin() && isValidStaffRole(incoming())
+        && incoming().uid == existing().uid && incoming().updatedAt == request.time;
+      allow delete: if isValidId(userId) && isAdmin() && userId != request.auth.uid;
+    }
+
+    match /staff_invites/{inviteId} {
+      allow get: if isValidId(inviteId) && isSignedIn() && (isAdmin() || existing().email == request.auth.token.email);
+      allow list: if isSignedIn() && isBusinessScoped(existing()) && (isAdmin() || existing().email == request.auth.token.email);
+      allow create: if isValidId(inviteId) && isAdmin() && isValidStaffInvite(incoming())
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(inviteId) && isAdmin() && isValidStaffInvite(incoming())
+        && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow delete: if isValidId(inviteId) && isAdmin();
+    }
+
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId) && isTeamMember();
+      allow list: if isTeamMember() && isBusinessScoped(existing());
+      allow create: if isValidId(categoryId) && isTeamMember() && isValidCategory(incoming())
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(categoryId) && isTeamMember() && isValidCategory(incoming())
+        && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow delete: if isValidId(categoryId) && isAdmin();
+    }
+
+    match /products/{productId} {
+      allow get: if isValidId(productId) && isTeamMember();
+      allow list: if isTeamMember() && isBusinessScoped(existing());
+      allow create: if isValidId(productId) && isTeamMember() && isValidProduct(incoming())
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(productId) && isValidProduct(incoming())
+        && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isTeamMember()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'purchasedQty', 'soldQty', 'salesReturnedQty', 'purchaseReturnedQty', 'currentStock', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(productId) && isAdmin();
+    }
+
+    match /customers/{customerId} {
+      allow get: if isValidId(customerId) && isTeamMember();
+      allow list: if isTeamMember() && isBusinessScoped(existing());
+      allow create: if isValidId(customerId) && isTeamMember() && isValidCustomer(incoming())
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(customerId) && isTeamMember() && isValidCustomer(incoming())
+        && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow delete: if isValidId(customerId) && isAdmin();
+    }
+
+    match /suppliers/{supplierId} {
+      allow get: if isValidId(supplierId) && isTeamMember();
+      allow list: if isTeamMember() && isBusinessScoped(existing());
+      allow create: if isValidId(supplierId) && isTeamMember() && isValidSupplier(incoming())
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(supplierId) && isTeamMember() && isValidSupplier(incoming())
+        && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow delete: if isValidId(supplierId) && isAdmin();
+    }
+
+    match /purchases/{purchaseId} {
+      allow get: if isValidId(purchaseId) && isTeamMember();
+      allow list: if isTeamMember() && isBusinessScoped(existing());
+      allow create: if isValidId(purchaseId) && isTeamMember() && isValidPurchase(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(purchaseId) && isValidPurchase(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isTeamMember()
+            && existing().status == 'active'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['paidAmount', 'balanceDue', 'paymentStatus', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+
+      match /items/{itemId} {
+        allow get: if isValidId(purchaseId) && isValidId(itemId) && isTeamMember()
+          && exists(/databases/$(database)/documents/purchases/$(purchaseId));
+        allow list: if isTeamMember() && isBusinessScoped(existing())
+          && exists(/databases/$(database)/documents/purchases/$(purchaseId));
+        allow create: if isValidId(purchaseId) && isValidId(itemId) && isTeamMember()
+          && existsAfter(/databases/$(database)/documents/purchases/$(purchaseId))
+          && isValidPurchaseItem(incoming(), purchaseId);
+        allow update, delete: if false;
+      }
+    }
+
+    match /sales/{saleId} {
+      allow get: if isValidId(saleId) && isTeamMember();
+      allow list: if isTeamMember() && isBusinessScoped(existing());
+      allow create: if isValidId(saleId) && isTeamMember() && isValidSale(incoming())
+        && incoming().createdBy == request.auth.uid
+        && (incoming().adminOverrideUsed == false || isAdmin())
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(saleId) && isValidSale(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isTeamMember()
+            && existing().status == 'finalized'
+            && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['printCount', 'updatedAt'])
+              || incoming().diff(existing()).affectedKeys().hasOnly(['paidAmount', 'balanceDue', 'paymentStatus', 'updatedAt'])
+            )
+          )
+        );
+      allow delete: if false;
+
+      match /items/{itemId} {
+        allow get: if isValidId(saleId) && isValidId(itemId) && isTeamMember()
+          && exists(/databases/$(database)/documents/sales/$(saleId));
+        allow list: if isTeamMember() && isBusinessScoped(existing())
+          && exists(/databases/$(database)/documents/sales/$(saleId));
+        allow create: if isValidId(saleId) && isValidId(itemId) && isTeamMember()
+          && existsAfter(/databases/$(database)/documents/sales/$(saleId))
+          && isValidSaleItem(incoming(), saleId);
+        allow update, delete: if false;
+      }
+    }
+
+    match /stock_movements/{movementId} {
+      allow get: if isValidId(movementId) && isTeamMember();
+      allow list: if isTeamMember() && isBusinessScoped(existing());
+      allow create: if isValidId(movementId) && isTeamMember() && isValidStockMovement(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && ((incoming().movementType != 'adjustment' && incoming().movementType != 'verification') || isAdmin());
+      allow update, delete: if false;
+    }
+
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && isTeamMember();
+      allow list: if isTeamMember() && isBusinessScoped(existing());
+      allow create: if isValidId(paymentId) && isTeamMember() && isValidPayment(incoming())
+        && incoming().createdBy == request.auth.uid && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /returns/{returnId} {
+      allow get: if isValidId(returnId) && isTeamMember();
+      allow list: if isTeamMember() && isBusinessScoped(existing());
+      allow create: if isValidId(returnId) && isTeamMember() && isValidReturn(incoming())
+        && incoming().createdBy == request.auth.uid && incoming().createdAt == request.time;
+      allow update, delete: if false;
+
+      match /items/{itemId} {
+        allow get: if isValidId(returnId) && isValidId(itemId) && isTeamMember()
+          && exists(/databases/$(database)/documents/returns/$(returnId));
+        allow list: if isTeamMember() && isBusinessScoped(existing())
+          && exists(/databases/$(database)/documents/returns/$(returnId));
+        allow create: if isValidId(returnId) && isValidId(itemId) && isTeamMember()
+          && existsAfter(/databases/$(database)/documents/returns/$(returnId))
+          && isValidReturnItem(incoming(), returnId);
+        allow update, delete: if false;
+      }
+    }
+
+    match /expenses/{expenseId} {
+      allow get: if isValidId(expenseId) && isTeamMember();
+      allow list: if isTeamMember() && isBusinessScoped(existing());
+      allow create: if isValidId(expenseId) && isTeamMember() && isValidExpense(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(expenseId) && isAdmin() && isValidExpense(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow delete: if isValidId(expenseId) && isAdmin();
+    }
+
+    match /credit_notes/{noteId} {
+      allow get: if isValidId(noteId) && isTeamMember();
+      allow list: if isTeamMember() && isBusinessScoped(existing());
+      allow create: if isValidId(noteId) && isTeamMember() && isValidCreditNote(incoming())
+        && incoming().createdBy == request.auth.uid && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /debit_notes/{noteId} {
+      allow get: if isValidId(noteId) && isTeamMember();
+      allow list: if isTeamMember() && isBusinessScoped(existing());
+      allow create: if isValidId(noteId) && isTeamMember() && isValidDebitNote(incoming())
+        && incoming().createdBy == request.auth.uid && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin() && isBusinessScoped(existing());
+      allow create: if isValidId(logId) && isTeamMember() && isValidAuditLog(incoming())
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /invoice_locks/{lockId} {
+      allow get: if isValidId(lockId) && isTeamMember();
+      allow list: if isTeamMember() && isBusinessScoped(existing());
+      allow create: if isValidId(lockId) && isTeamMember() && isValidInvoiceLock(incoming())
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}

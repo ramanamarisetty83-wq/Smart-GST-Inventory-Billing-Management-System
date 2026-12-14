@@ -1,0 +1,569 @@
+{
+  "entities": {
+    "Business": {
+      "title": "Business",
+      "description": "JP Traders business configuration and GST invoice settings",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "maxLength": 64 },
+        "businessName": { "type": "string", "maxLength": 150 },
+        "country": { "type": "string", "maxLength": 64 },
+        "registrationState": { "type": "string", "maxLength": 80 },
+        "gstRegistrationType": { "type": "string", "maxLength": 80 },
+        "gstStateCode": { "type": "string", "maxLength": 4, "pattern": "^[0-9]{2}$" },
+        "currency": { "type": "string", "maxLength": 8 },
+        "currencySymbol": { "type": "string", "maxLength": 4 },
+        "billingType": { "type": "string", "maxLength": 64 },
+        "gstin": { "type": "string", "maxLength": 15 },
+        "address": { "type": "string", "maxLength": 500 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "email": { "type": "string", "maxLength": 120 },
+        "logoDataUrl": { "type": "string", "maxLength": 200000 },
+        "bankName": { "type": "string", "maxLength": 120 },
+        "bankAccountNo": { "type": "string", "maxLength": 40 },
+        "bankIfsc": { "type": "string", "maxLength": 20 },
+        "bankBranch": { "type": "string", "maxLength": 120 },
+        "invoiceSignatureText": { "type": "string", "maxLength": 120 },
+        "financialYear": { "type": "string", "maxLength": 16 },
+        "invoiceSeriesPrefix": { "type": "string", "maxLength": 30 },
+        "nextInvoiceNumber": { "type": "integer" },
+        "nextPurchaseNumber": { "type": "integer" },
+        "nextCreditNoteNumber": { "type": "integer" },
+        "nextDebitNoteNumber": { "type": "integer" },
+        "nextReturnNumber": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "businessName", "country", "registrationState", "gstStateCode", "currency", "financialYear", "invoiceSeriesPrefix", "nextInvoiceNumber"]
+    },
+    "User": {
+      "title": "User",
+      "description": "Authenticated user profile (PII isolated to owner or admin)",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 150 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "createdAt", "updatedAt"]
+    },
+    "StaffRole": {
+      "title": "StaffRole",
+      "description": "RBAC role assignment mapping UID to admin or staff",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 150 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin", "staff"] },
+        "active": { "type": "boolean" },
+        "inviteId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role", "active", "updatedAt"]
+    },
+    "StaffInvite": {
+      "title": "StaffInvite",
+      "description": "Pre-authorized staff/admin invite created by an admin",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "maxLength": 64 },
+        "email": { "type": "string", "maxLength": 150 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin", "staff"] },
+        "active": { "type": "boolean" },
+        "invitedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "email", "role", "active", "invitedBy", "createdAt", "updatedAt"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Product category classification",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 300 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "name", "active", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Inventory product master with GST, pricing, and stock counters",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "maxLength": 64 },
+        "productCode": { "type": "string", "maxLength": 40 },
+        "name": { "type": "string", "maxLength": 200 },
+        "categoryId": { "type": "string", "maxLength": 128 },
+        "categoryName": { "type": "string", "maxLength": 100 },
+        "barcode": { "type": "string", "maxLength": 64 },
+        "hsnCode": { "type": "string", "maxLength": 16 },
+        "unit": { "type": "string", "maxLength": 24 },
+        "purchasePrice": { "type": "number" },
+        "sellingPrice": { "type": "number" },
+        "gstRate": { "type": "number" },
+        "taxInclusive": { "type": "boolean" },
+        "openingStock": { "type": "number" },
+        "purchasedQty": { "type": "number" },
+        "soldQty": { "type": "number" },
+        "salesReturnedQty": { "type": "number" },
+        "purchaseReturnedQty": { "type": "number" },
+        "adjustmentQty": { "type": "number" },
+        "currentStock": { "type": "number" },
+        "minStockLevel": { "type": "number" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "productCode", "name", "categoryName", "hsnCode", "unit", "purchasePrice", "sellingPrice", "gstRate", "openingStock", "currentStock", "minStockLevel", "active", "createdAt", "updatedAt"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Registered and unregistered customer records",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 150 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "email": { "type": "string", "maxLength": 150 },
+        "address": { "type": "string", "maxLength": 400 },
+        "gstin": { "type": "string", "maxLength": 15 },
+        "state": { "type": "string", "maxLength": 80 },
+        "stateCode": { "type": "string", "maxLength": 4 },
+        "customerType": { "type": "string", "enum": ["registered", "unregistered"] },
+        "totalPurchases": { "type": "number" },
+        "pendingBalance": { "type": "number" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "name", "state", "stateCode", "customerType", "totalPurchases", "pendingBalance", "active", "createdAt", "updatedAt"]
+    },
+    "Supplier": {
+      "title": "Supplier",
+      "description": "Supplier master and outstanding payable balances",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 150 },
+        "contactNumber": { "type": "string", "maxLength": 30 },
+        "email": { "type": "string", "maxLength": 150 },
+        "address": { "type": "string", "maxLength": 400 },
+        "gstin": { "type": "string", "maxLength": 15 },
+        "state": { "type": "string", "maxLength": 80 },
+        "stateCode": { "type": "string", "maxLength": 4 },
+        "totalPurchases": { "type": "number" },
+        "outstandingBalance": { "type": "number" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "name", "state", "stateCode", "totalPurchases", "outstandingBalance", "active", "createdAt", "updatedAt"]
+    },
+    "Purchase": {
+      "title": "Purchase",
+      "description": "Purchase header with input GST and supplier payment tracking",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "maxLength": 64 },
+        "purchaseNumber": { "type": "string", "maxLength": 60 },
+        "supplierId": { "type": "string", "maxLength": 128 },
+        "supplierName": { "type": "string", "maxLength": 150 },
+        "supplierGstin": { "type": "string", "maxLength": 15 },
+        "supplierState": { "type": "string", "maxLength": 80 },
+        "supplierStateCode": { "type": "string", "maxLength": 4 },
+        "supplierInvoiceNo": { "type": "string", "maxLength": 60 },
+        "purchaseDate": { "type": "string", "maxLength": 20 },
+        "supplyType": { "type": "string", "enum": ["intra", "inter"] },
+        "itemCount": { "type": "integer" },
+        "subtotal": { "type": "number" },
+        "discountTotal": { "type": "number" },
+        "taxableValue": { "type": "number" },
+        "cgstTotal": { "type": "number" },
+        "sgstTotal": { "type": "number" },
+        "igstTotal": { "type": "number" },
+        "roundOff": { "type": "number" },
+        "grandTotal": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "balanceDue": { "type": "number" },
+        "paymentStatus": { "type": "string", "enum": ["paid", "partial", "unpaid"] },
+        "status": { "type": "string", "enum": ["active", "cancelled"] },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "purchaseNumber", "supplierId", "supplierName", "supplierInvoiceNo", "purchaseDate", "supplyType", "itemCount", "taxableValue", "grandTotal", "paidAmount", "balanceDue", "paymentStatus", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "PurchaseItem": {
+      "title": "PurchaseItem",
+      "description": "Line item subcollection document under a purchase",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "maxLength": 64 },
+        "purchaseId": { "type": "string", "maxLength": 128 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 200 },
+        "hsnCode": { "type": "string", "maxLength": 16 },
+        "unit": { "type": "string", "maxLength": 24 },
+        "quantity": { "type": "number" },
+        "rate": { "type": "number" },
+        "discountPercent": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "taxableValue": { "type": "number" },
+        "gstRate": { "type": "number" },
+        "cgstAmount": { "type": "number" },
+        "sgstAmount": { "type": "number" },
+        "igstAmount": { "type": "number" },
+        "totalAmount": { "type": "number" }
+      },
+      "required": ["businessId", "purchaseId", "productId", "productName", "quantity", "rate", "taxableValue", "gstRate", "totalAmount"]
+    },
+    "Sale": {
+      "title": "Sale",
+      "description": "Finalized or cancelled GST sales invoice",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "maxLength": 64 },
+        "invoiceNumber": { "type": "string", "maxLength": 60 },
+        "invoiceDate": { "type": "string", "maxLength": 20 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 150 },
+        "customerPhone": { "type": "string", "maxLength": 30 },
+        "customerAddress": { "type": "string", "maxLength": 400 },
+        "customerGstin": { "type": "string", "maxLength": 15 },
+        "placeOfSupplyState": { "type": "string", "maxLength": 80 },
+        "placeOfSupplyCode": { "type": "string", "maxLength": 4 },
+        "supplyType": { "type": "string", "enum": ["intra", "inter"] },
+        "pricingMode": { "type": "string", "enum": ["exclusive", "inclusive"] },
+        "itemCount": { "type": "integer" },
+        "subtotal": { "type": "number" },
+        "discountTotal": { "type": "number" },
+        "taxableValue": { "type": "number" },
+        "cgstTotal": { "type": "number" },
+        "sgstTotal": { "type": "number" },
+        "igstTotal": { "type": "number" },
+        "roundOff": { "type": "number" },
+        "grandTotal": { "type": "number" },
+        "costTotal": { "type": "number" },
+        "amountInWords": { "type": "string", "maxLength": 300 },
+        "paidAmount": { "type": "number" },
+        "balanceDue": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["cash", "upi", "card", "credit"] },
+        "paymentStatus": { "type": "string", "enum": ["paid", "partial", "unpaid"] },
+        "status": { "type": "string", "enum": ["finalized", "cancelled"] },
+        "cancellationReason": { "type": "string", "maxLength": 300 },
+        "adminOverrideUsed": { "type": "boolean" },
+        "printCount": { "type": "integer" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "invoiceNumber", "invoiceDate", "customerName", "placeOfSupplyState", "placeOfSupplyCode", "supplyType", "pricingMode", "itemCount", "taxableValue", "grandTotal", "amountInWords", "paidAmount", "balanceDue", "paymentMethod", "paymentStatus", "status", "printCount", "createdBy", "createdAt", "updatedAt"]
+    },
+    "SaleItem": {
+      "title": "SaleItem",
+      "description": "Line item subcollection document under a sale invoice",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "maxLength": 64 },
+        "saleId": { "type": "string", "maxLength": 128 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 200 },
+        "hsnCode": { "type": "string", "maxLength": 16 },
+        "unit": { "type": "string", "maxLength": 24 },
+        "quantity": { "type": "number" },
+        "rate": { "type": "number" },
+        "purchaseCost": { "type": "number" },
+        "discountPercent": { "type": "number" },
+        "discountAmount": { "type": "number" },
+        "taxableValue": { "type": "number" },
+        "gstRate": { "type": "number" },
+        "cgstAmount": { "type": "number" },
+        "sgstAmount": { "type": "number" },
+        "igstAmount": { "type": "number" },
+        "totalAmount": { "type": "number" }
+      },
+      "required": ["businessId", "saleId", "productId", "productName", "quantity", "rate", "taxableValue", "gstRate", "totalAmount"]
+    },
+    "StockMovement": {
+      "title": "StockMovement",
+      "description": "Immutable inventory movement ledger entry",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "maxLength": 64 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 200 },
+        "productCode": { "type": "string", "maxLength": 40 },
+        "movementType": { "type": "string", "enum": ["opening", "purchase", "sale", "sales_return", "purchase_return", "adjustment", "sale_cancel", "verification"] },
+        "quantityDelta": { "type": "number" },
+        "previousStock": { "type": "number" },
+        "newStock": { "type": "number" },
+        "referenceType": { "type": "string", "maxLength": 40 },
+        "referenceId": { "type": "string", "maxLength": 128 },
+        "referenceNumber": { "type": "string", "maxLength": 80 },
+        "reason": { "type": "string", "maxLength": 300 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "productId", "productName", "movementType", "quantityDelta", "previousStock", "newStock", "createdBy", "createdAt"]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Customer receipt and supplier payout ledger",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "maxLength": 64 },
+        "partyType": { "type": "string", "enum": ["customer", "supplier"] },
+        "partyId": { "type": "string", "maxLength": 128 },
+        "partyName": { "type": "string", "maxLength": 150 },
+        "referenceType": { "type": "string", "enum": ["sale", "purchase", "settlement"] },
+        "referenceId": { "type": "string", "maxLength": 128 },
+        "referenceNumber": { "type": "string", "maxLength": 80 },
+        "amount": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["cash", "upi", "card", "bank_transfer"] },
+        "paymentDate": { "type": "string", "maxLength": 20 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "partyType", "partyId", "partyName", "amount", "paymentMethod", "paymentDate", "createdBy", "createdAt"]
+    },
+    "ReturnRecord": {
+      "title": "ReturnRecord",
+      "description": "Sales return or purchase return header",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "maxLength": 64 },
+        "returnNumber": { "type": "string", "maxLength": 60 },
+        "returnType": { "type": "string", "enum": ["sales_return", "purchase_return"] },
+        "referenceId": { "type": "string", "maxLength": 128 },
+        "referenceNumber": { "type": "string", "maxLength": 60 },
+        "partyId": { "type": "string", "maxLength": 128 },
+        "partyName": { "type": "string", "maxLength": 150 },
+        "returnDate": { "type": "string", "maxLength": 20 },
+        "supplyType": { "type": "string", "enum": ["intra", "inter"] },
+        "taxableValue": { "type": "number" },
+        "cgstTotal": { "type": "number" },
+        "sgstTotal": { "type": "number" },
+        "igstTotal": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "reason": { "type": "string", "maxLength": 300 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "returnNumber", "returnType", "referenceId", "referenceNumber", "partyName", "returnDate", "supplyType", "totalAmount", "createdBy", "createdAt"]
+    },
+    "ReturnItem": {
+      "title": "ReturnItem",
+      "description": "Returned line item subcollection document",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "maxLength": 64 },
+        "returnId": { "type": "string", "maxLength": 128 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 200 },
+        "quantity": { "type": "number" },
+        "rate": { "type": "number" },
+        "gstRate": { "type": "number" },
+        "taxableValue": { "type": "number" },
+        "totalAmount": { "type": "number" }
+      },
+      "required": ["businessId", "returnId", "productId", "productName", "quantity", "rate", "totalAmount"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Operating business expense record",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "maxLength": 64 },
+        "expenseDate": { "type": "string", "maxLength": 20 },
+        "category": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 300 },
+        "vendorName": { "type": "string", "maxLength": 150 },
+        "amount": { "type": "number" },
+        "gstAmount": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["cash", "upi", "card", "bank_transfer"] },
+        "referenceNo": { "type": "string", "maxLength": 60 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "expenseDate", "category", "description", "amount", "paymentMethod", "createdBy", "createdAt", "updatedAt"]
+    },
+    "CreditNote": {
+      "title": "CreditNote",
+      "description": "GST Credit Note issued against sales returns or invoice adjustments",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "maxLength": 64 },
+        "noteNumber": { "type": "string", "maxLength": 60 },
+        "noteDate": { "type": "string", "maxLength": 20 },
+        "saleId": { "type": "string", "maxLength": 128 },
+        "invoiceNumber": { "type": "string", "maxLength": 60 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 150 },
+        "customerGstin": { "type": "string", "maxLength": 15 },
+        "placeOfSupplyCode": { "type": "string", "maxLength": 4 },
+        "supplyType": { "type": "string", "enum": ["intra", "inter"] },
+        "taxableValue": { "type": "number" },
+        "cgstTotal": { "type": "number" },
+        "sgstTotal": { "type": "number" },
+        "igstTotal": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "reason": { "type": "string", "maxLength": 300 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "noteNumber", "noteDate", "saleId", "invoiceNumber", "customerName", "supplyType", "totalAmount", "createdBy", "createdAt"]
+    },
+    "DebitNote": {
+      "title": "DebitNote",
+      "description": "GST Debit Note issued against purchase returns or supplier claims",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "maxLength": 64 },
+        "noteNumber": { "type": "string", "maxLength": 60 },
+        "noteDate": { "type": "string", "maxLength": 20 },
+        "purchaseId": { "type": "string", "maxLength": 128 },
+        "purchaseNumber": { "type": "string", "maxLength": 60 },
+        "supplierId": { "type": "string", "maxLength": 128 },
+        "supplierName": { "type": "string", "maxLength": 150 },
+        "supplierGstin": { "type": "string", "maxLength": 15 },
+        "supplyType": { "type": "string", "enum": ["intra", "inter"] },
+        "taxableValue": { "type": "number" },
+        "cgstTotal": { "type": "number" },
+        "sgstTotal": { "type": "number" },
+        "igstTotal": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "reason": { "type": "string", "maxLength": 300 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "noteNumber", "noteDate", "purchaseId", "purchaseNumber", "supplierName", "supplyType", "totalAmount", "createdBy", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable security and operational audit trail",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "maxLength": 64 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 150 },
+        "actorRole": { "type": "string", "maxLength": 24 },
+        "action": { "type": "string", "maxLength": 80 },
+        "entityType": { "type": "string", "maxLength": 60 },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "summary": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "actorUid", "actorEmail", "actorRole", "action", "entityType", "entityId", "summary", "createdAt"]
+    },
+    "InvoiceLock": {
+      "title": "InvoiceLock",
+      "description": "Atomic uniqueness lock preventing duplicate invoice/note numbers",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "maxLength": 64 },
+        "documentType": { "type": "string", "enum": ["sale", "purchase", "credit_note", "debit_note", "return"] },
+        "documentNumber": { "type": "string", "maxLength": 60 },
+        "referenceId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "documentType", "documentNumber", "referenceId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/businesses/{businessId}": {
+      "schema": { "$ref": "#/entities/Business" },
+      "description": "Business settings and atomic invoice counters"
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "User PII profiles restricted to owner or admin"
+    },
+    "/staff_roles/{userId}": {
+      "schema": { "$ref": "#/entities/StaffRole" },
+      "description": "Role-based access control records"
+    },
+    "/staff_invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/StaffInvite" },
+      "description": "Admin-issued invites for staff/admin accounts"
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Product categories"
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Products with GST rates and real-time stock counters"
+    },
+    "/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Customer directory and pending balances"
+    },
+    "/suppliers/{supplierId}": {
+      "schema": { "$ref": "#/entities/Supplier" },
+      "description": "Supplier directory and outstanding payables"
+    },
+    "/purchases/{purchaseId}": {
+      "schema": { "$ref": "#/entities/Purchase" },
+      "description": "Purchase invoices and input GST"
+    },
+    "/purchases/{purchaseId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/PurchaseItem" },
+      "description": "Purchase line items"
+    },
+    "/sales/{saleId}": {
+      "schema": { "$ref": "#/entities/Sale" },
+      "description": "GST sales tax invoices"
+    },
+    "/sales/{saleId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/SaleItem" },
+      "description": "Sales invoice line items"
+    },
+    "/stock_movements/{movementId}": {
+      "schema": { "$ref": "#/entities/StockMovement" },
+      "description": "Complete stock movement ledger"
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Customer and supplier payment records"
+    },
+    "/returns/{returnId}": {
+      "schema": { "$ref": "#/entities/ReturnRecord" },
+      "description": "Sales and purchase returns"
+    },
+    "/returns/{returnId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/ReturnItem" },
+      "description": "Return line items"
+    },
+    "/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "Operating expense records"
+    },
+    "/credit_notes/{noteId}": {
+      "schema": { "$ref": "#/entities/CreditNote" },
+      "description": "GST credit notes"
+    },
+    "/debit_notes/{noteId}": {
+      "schema": { "$ref": "#/entities/DebitNote" },
+      "description": "GST debit notes"
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable audit logs"
+    },
+    "/invoice_locks/{lockId}": {
+      "schema": { "$ref": "#/entities/InvoiceLock" },
+      "description": "Atomic uniqueness locks for invoice and note numbers"
+    }
+  }
+}
