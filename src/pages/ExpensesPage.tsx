@@ -110,22 +110,22 @@ export const ExpensesPage: React.FC = () => {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Business Expenses</h1>
-          <p className="text-sm text-slate-500">
+          <h1 className="text-2xl font-semibold text-slate-900 tracking-tight">Business Expenses</h1>
+          <p className="text-sm text-slate-500 mt-0.5">
             Track rent, freight, utilities, salaries, and operating costs for accurate net profit accounting
           </p>
         </div>
         <button
           type="button"
           onClick={openNew}
-          className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700"
+          className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 transition-colors"
         >
           <Plus className="w-4 h-4" />
           Record Expense
         </button>
       </div>
 
-      <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="relative flex-1 min-w-[220px] max-w-md">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
@@ -133,14 +133,14 @@ export const ExpensesPage: React.FC = () => {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search description or vendor..."
-            className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-lg"
+            className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-md bg-white focus:border-blue-600 focus:outline-none"
           />
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-4">
           <select
             value={catFilter}
             onChange={(e) => setCatFilter(e.target.value)}
-            className="px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+            className="px-3 py-2 text-sm border border-slate-200 rounded-md bg-white focus:border-blue-600 focus:outline-none"
           >
             <option value="all">All Categories</option>
             {EXPENSE_CATEGORIES.map((c) => (
@@ -155,12 +155,12 @@ export const ExpensesPage: React.FC = () => {
         </div>
       </div>
 
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+      <div className="border-t border-slate-200 overflow-hidden">
         {filtered.length === 0 ? (
-          <div className="p-10 text-center text-sm text-slate-500">No expenses recorded yet.</div>
+          <div className="py-12 text-center text-sm text-slate-500">No expenses recorded yet.</div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm text-left">
+            <table className="w-full text-sm text-left bg-white">
               <thead className="bg-slate-50 text-xs text-slate-500 border-b border-slate-200">
                 <tr>
                   <th className="px-4 py-3 font-medium">Date</th>
@@ -179,7 +179,9 @@ export const ExpensesPage: React.FC = () => {
                     <td className="px-4 py-3 font-medium text-slate-800">{ex.category}</td>
                     <td className="px-4 py-3 text-slate-700">{ex.description}</td>
                     <td className="px-4 py-3 text-slate-600">{ex.vendorName || '—'}</td>
-                    <td className="px-4 py-3 uppercase text-xs text-slate-600">{ex.paymentMethod}</td>
+                    <td className="px-4 py-3 capitalize text-xs text-slate-600">
+                      {ex.paymentMethod.replace(/_/g, ' ')}
+                    </td>
                     <td className="px-4 py-3 text-right font-mono-tabular font-semibold text-slate-900">
                       {formatINR(ex.amount)}
                     </td>
@@ -189,14 +191,16 @@ export const ExpensesPage: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => openEdit(ex)}
-                            className="p-1.5 text-slate-500 hover:text-blue-600"
+                            aria-label={`Edit ${ex.description}`}
+                            className="p-1.5 text-slate-500 hover:text-slate-900 transition-colors"
                           >
                             <Edit2 className="w-4 h-4" />
                           </button>
                           <button
                             type="button"
                             onClick={() => setDeleteTarget(ex)}
-                            className="p-1.5 text-slate-500 hover:text-red-600"
+                            aria-label={`Delete ${ex.description}`}
+                            className="p-1.5 text-slate-500 hover:text-red-600 transition-colors"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -212,8 +216,8 @@ export const ExpensesPage: React.FC = () => {
       </div>
 
       {showModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="bg-white border border-slate-200 rounded-xl max-w-lg w-full p-6 space-y-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+          <div className="bg-white border border-slate-200 rounded-lg max-w-lg w-full p-6 space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-semibold text-slate-900">
                 {editing ? 'Edit Expense' : 'Record Expense'}
@@ -300,11 +304,11 @@ export const ExpensesPage: React.FC = () => {
                   className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg font-mono-tabular"
                 />
               </div>
-              <div className="sm:col-span-2 flex justify-end gap-2 pt-3 border-t border-slate-100">
-                <button type="button" onClick={() => setShowModal(false)} className="px-4 py-2 text-sm bg-slate-100 rounded-lg">
+              <div className="sm:col-span-2 flex justify-end gap-2 pt-3 border-t border-slate-200">
+                <button type="button" onClick={() => setShowModal(false)} className="px-4 py-2 text-sm text-slate-700 border border-slate-200 rounded-md hover:bg-slate-50 transition-colors">
                   Cancel
                 </button>
-                <button type="submit" disabled={saving} className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg">
+                <button type="submit" disabled={saving} className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 transition-colors disabled:opacity-50">
                   {saving ? 'Saving...' : 'Save Expense'}
                 </button>
               </div>

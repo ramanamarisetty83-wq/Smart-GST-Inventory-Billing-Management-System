@@ -5,7 +5,7 @@ import {
   auth,
   BUSINESS_ID,
   db,
-  handleFirestoreError,
+  logFirestoreError,
   logOut,
   OperationType,
   signInWithGoogle,
@@ -24,6 +24,7 @@ import type {
   ExpenseRecord,
   PaymentRecord,
   ProductRecord,
+  ProductVariantRecord,
   PurchaseRecord,
   ReturnRecord,
   SaleRecord,
@@ -45,12 +46,14 @@ interface AppContextValue {
   authReady: boolean;
   user: User | null;
   authorized: boolean;
+  authError: string | null;
   role: UserRole;
   actor: ActorContext | null;
   loadingData: boolean;
   business: BusinessConfig;
   categories: CategoryRecord[];
   products: ProductRecord[];
+  productVariants: ProductVariantRecord[];
   customers: CustomerRecord[];
   suppliers: SupplierRecord[];
   purchases: PurchaseRecord[];
@@ -76,12 +79,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [authorized, setAuthorized] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [role, setRole] = useState<UserRole>('staff');
   const [loadingData, setLoadingData] = useState(false);
 
   const [business, setBusiness] = useState<BusinessConfig>(DEFAULT_BUSINESS_CONFIG);
   const [categories, setCategories] = useState<CategoryRecord[]>([]);
   const [products, setProducts] = useState<ProductRecord[]>([]);
+  const [productVariants, setProductVariants] = useState<ProductVariantRecord[]>([]);
   const [customers, setCustomers] = useState<CustomerRecord[]>([]);
   const [suppliers, setSuppliers] = useState<SupplierRecord[]>([]);
   const [purchases, setPurchases] = useState<PurchaseRecord[]>([]);
@@ -113,11 +118,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setUser(fbUser);
       if (!fbUser) {
         setAuthorized(false);
+        setAuthError(null);
         setRole('staff');
+        setCategories([]);
+        setProducts([]);
+        setProductVariants([]);
+        setCustomers([]);
+        setSuppliers([]);
+        setPurchases([]);
+        setSales([]);
+        setStockMovements([]);
+        setPayments([]);
+        setReturns([]);
+        setExpenses([]);
+        setCreditNotes([]);
+        setDebitNotes([]);
+        setStaffRoles([]);
+        setStaffInvites([]);
         setAuthReady(true);
         return;
       }
       setLoadingData(true);
+      setAuthError(null);
       try {
         const res = await syncUserAndRole(fbUser);
         setAuthorized(res.authorized);
@@ -134,6 +156,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       } catch (err) {
         console.error('Auth sync error:', err);
+        let message = 'Unable to verify account access with the database.';
+        if (err instanceof Error) {
+          try {
+            const parsed = JSON.parse(err.message);
+            if (parsed?.error) message = `${parsed.error} (${parsed.operationType || 'read'} on ${parsed.path || 'account'})`;
+          } catch {
+            message = err.message;
+          }
+        }
+        setAuthError(message);
         setAuthorized(false);
       } finally {
         setLoadingData(false);
@@ -168,7 +200,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const rows = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<T, 'id'>) })) as T[];
           setter(rows);
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, colName)
+        (err) => {
+          const info = logFirestoreError(err, OperationType.LIST, colName);
+          notify('error', `Unable to load ${colName.replace(/_/g, ' ')}: ${info.error}`);
+        }
       );
       unsubs.push(unsub);
     };
@@ -181,12 +216,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             setBusiness(snap.data() as BusinessConfig);
           }
         },
-        (err) => handleFirestoreError(err, OperationType.GET, `businesses/${BUSINESS_ID}`)
+        (err) => {
+          const info = logFirestoreError(err, OperationType.GET, `businesses/${BUSINESS_ID}`);
+          notify('error', `Unable to load business settings: ${info.error}`);
+        }
       )
     );
 
     subCol<CategoryRecord>('categories', setCategories, 100);
     subCol<ProductRecord>('products', setProducts, 500);
+    subCol<ProductVariantRecord>('product_variants', setProductVariants, 500);
     subCol<CustomerRecord>('customers', setCustomers, 300);
     subCol<SupplierRecord>('suppliers', setSuppliers, 200);
     subCol<PurchaseRecord>('purchases', setPurchases, 300);
@@ -207,7 +246,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<StaffRoleRecord, 'id'>) }))
             );
           },
-          (err) => handleFirestoreError(err, OperationType.LIST, 'staff_roles')
+          (err) => {
+            const info = logFirestoreError(err, OperationType.LIST, 'staff_roles');
+            notify('error', `Unable to load staff roles: ${info.error}`);
+          }
         )
       );
       subCol<StaffInviteRecord>('staff_invites', setStaffInvites, 100);
@@ -216,7 +258,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [authReady, uid, authorized, role]);
+  }, [authReady, uid, authorized, role, notify]);
 
   const actor = useMemo<ActorContext | null>(() => {
     if (!user || !authorized) return null;
@@ -245,12 +287,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       authReady,
       user,
       authorized,
+      authError,
       role,
       actor,
       loadingData,
       business,
       categories,
       products,
+      productVariants,
       customers,
       suppliers,
       purchases,
@@ -273,12 +317,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       authReady,
       user,
       authorized,
+      authError,
       role,
       actor,
       loadingData,
       business,
       categories,
       products,
+      productVariants,
       customers,
       suppliers,
       purchases,

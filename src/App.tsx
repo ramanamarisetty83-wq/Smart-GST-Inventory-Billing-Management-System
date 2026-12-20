@@ -3,8 +3,6 @@ import {
   BarChart3,
   Bell,
   Boxes,
-  Building2,
-  FileSpreadsheet,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -66,6 +64,7 @@ const WorkspaceShell: React.FC = () => {
     authReady,
     user,
     authorized,
+    authError,
     role,
     loadingData,
     business,
@@ -205,10 +204,10 @@ const WorkspaceShell: React.FC = () => {
 
   if (!authReady || loadingData) {
     return (
-      <div className="min-h-screen bg-slate-950 flex items-center justify-center p-6 text-slate-200">
-        <div className="text-center space-y-2">
-          <div className="w-8 h-8 border-2 border-blue-500 border-t-transparent rounded-full animate-spin mx-auto" />
-          <p className="text-sm text-slate-400">Initializing JP Traders Workspace...</p>
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6 text-slate-900">
+        <div className="text-center space-y-3">
+          <div className="w-6 h-6 border-2 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto" />
+          <p className="text-sm text-slate-600">Loading workspace...</p>
         </div>
       </div>
     );
@@ -216,28 +215,40 @@ const WorkspaceShell: React.FC = () => {
 
   if (!user) {
     return (
-      <div className="min-h-screen bg-slate-950 flex items-center justify-center p-6">
-        <div className="max-w-md w-full bg-white border border-slate-200 rounded-2xl p-8 space-y-6">
-          <div className="space-y-2">
-            <div className="inline-flex items-center gap-2 text-blue-700 font-semibold text-xs uppercase tracking-wider">
-              <Building2 className="w-4 h-4" />
-              Andhra Pradesh · GST State Code 37
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="max-w-2xl w-full bg-white border border-slate-200 rounded-md overflow-hidden grid grid-cols-1 md:grid-cols-2">
+          <div className="bg-slate-900 text-white p-8 flex flex-col justify-between border-t-4 border-t-blue-600">
+            <div className="space-y-3">
+              <p className="text-xs font-medium text-blue-300 tracking-wide">
+                Andhra Pradesh · GST State Code 37
+              </p>
+              <h1 className="text-2xl font-semibold tracking-tight text-white">JP Traders</h1>
+              <p className="text-sm text-slate-300 leading-relaxed">
+                Complete GST inventory, multi-variant billing, purchase tracking, and financial reporting workspace.
+              </p>
             </div>
-            <h1 className="text-2xl font-bold text-slate-900">JP Traders</h1>
-            <p className="text-sm text-slate-600">
-              GST Inventory, Billing &amp; Business Management System. Sign in with your authorized Google account to continue.
+            <p className="text-xs text-slate-400 pt-8">
+              Regular GST Registration · INR (₹)
             </p>
           </div>
-          <button
-            type="button"
-            onClick={signIn}
-            className="w-full py-2.5 px-4 text-sm font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors"
-          >
-            Sign in with Google
-          </button>
-          <p className="text-xs text-slate-500 text-center">
-            Protected by role-based access control and server-enforced audit rules.
-          </p>
+          <div className="p-8 flex flex-col justify-center space-y-6">
+            <div className="space-y-1.5">
+              <h2 className="text-lg font-semibold text-slate-900">Sign in</h2>
+              <p className="text-sm text-slate-600">
+                Use your authorized Google account to access JP Traders.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={signIn}
+              className="w-full py-2.5 px-4 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 transition-colors cursor-pointer"
+            >
+              Sign in with Google
+            </button>
+            <p className="text-xs text-slate-500">
+              Protected by role-based access control.
+            </p>
+          </div>
         </div>
       </div>
     );
@@ -246,18 +257,39 @@ const WorkspaceShell: React.FC = () => {
   if (!authorized) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-          <h2 className="text-lg font-bold text-slate-900">Access Pending Administrator Approval</h2>
-          <p className="text-sm text-slate-600">
-            You are signed in as <strong>{user.email}</strong>, which is not yet authorized in JP Traders. Ask an Administrator to invite your email under Settings → Team &amp; Roles.
-          </p>
-          <button
-            type="button"
-            onClick={signOutUser}
-            className="px-4 py-2 text-sm font-medium text-white bg-slate-900 rounded-lg"
-          >
-            Sign Out
-          </button>
+        <div className="max-w-md w-full bg-white border border-slate-200 rounded-lg p-8 space-y-5">
+          <div className="space-y-2">
+            <h2 className="text-lg font-semibold text-slate-900">
+              {authError ? 'Unable to Verify Access' : 'Access Pending Approval'}
+            </h2>
+            <p className="text-sm text-slate-600 break-words leading-relaxed">
+              {authError
+                ? `Signed in as ${user.email}, but access verification failed: ${authError}`
+                : (
+                  <>
+                    You are signed in as <span className="font-medium text-slate-900">{user.email}</span>, which is not yet authorized in JP Traders. Ask an Administrator to invite your email under Settings → Team &amp; Roles.
+                  </>
+                )}
+            </p>
+          </div>
+          <div className="flex items-center gap-3">
+            {authError && (
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="px-4 py-2 text-sm font-medium text-slate-700 border border-slate-200 bg-white rounded-md hover:bg-slate-50 transition-colors"
+              >
+                Retry
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={signOutUser}
+              className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 transition-colors"
+            >
+              Sign Out
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -273,39 +305,45 @@ const WorkspaceShell: React.FC = () => {
     setActiveTab('gst-billing');
   };
 
+  const formatRoleLabel = (r: string) =>
+    r.charAt(0).toUpperCase() + r.slice(1).toLowerCase();
+
   return (
-    <div className="min-h-screen flex bg-slate-50 text-slate-900">
+    <div className="min-h-screen flex bg-slate-50 text-slate-600">
       {/* Mobile Sidebar Backdrop */}
       {mobileOpen && (
         <div
-          className="fixed inset-0 z-40 bg-slate-900/50 lg:hidden"
+          className="fixed inset-0 z-40 bg-slate-900/35 lg:hidden"
           onClick={() => setMobileOpen(false)}
         />
       )}
 
-      {/* Dark Navy Sidebar */}
+      {/* Solid Dark Navy Executive Sidebar */}
       <aside
-        className={`no-print fixed inset-y-0 left-0 z-50 w-64 bg-slate-900 text-slate-200 flex flex-col transition-transform duration-150 lg:static lg:translate-x-0 ${
+        className={`no-print fixed inset-y-0 left-0 z-50 w-60 bg-slate-900 text-slate-300 flex flex-col transition-transform duration-150 lg:static lg:translate-x-0 ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        <div className="px-5 py-5 border-b border-slate-800 flex items-center justify-between">
-          <div>
-            <p className="text-base font-bold text-white tracking-tight">{business.businessName}</p>
-            <p className="text-[11px] text-slate-400">
+        <div className="px-5 h-16 border-b border-slate-800 flex items-center justify-between border-t-4 border-t-blue-600">
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-white tracking-tight truncate">
+              {business.businessName}
+            </p>
+            <p className="text-xs text-slate-400 truncate">
               {business.registrationState} ({business.gstStateCode}) · FY {business.financialYear}
             </p>
           </div>
           <button
             type="button"
             onClick={() => setMobileOpen(false)}
-            className="lg:hidden text-slate-400 hover:text-white"
+            className="lg:hidden p-1 text-slate-400 hover:text-white"
+            aria-label="Close menu"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
+        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-0.5">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -314,13 +352,13 @@ const WorkspaceShell: React.FC = () => {
                 key={item.id}
                 type="button"
                 onClick={() => navigate(item.id)}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
+                className={`w-full flex items-center gap-2.5 px-3 py-2 text-sm rounded-md transition-colors whitespace-nowrap text-left ${
                   active
-                    ? 'bg-blue-600 text-white'
+                    ? 'bg-blue-600 text-white font-medium'
                     : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                 }`}
               >
-                <Icon className="w-4 h-4 shrink-0" />
+                <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-white' : 'text-slate-400'}`} />
                 <span>{item.label}</span>
               </button>
             );
@@ -328,14 +366,14 @@ const WorkspaceShell: React.FC = () => {
         </nav>
 
         <div className="p-4 border-t border-slate-800 space-y-3">
-          <div className="text-xs">
+          <div className="text-xs space-y-0.5">
             <p className="font-medium text-white truncate">{user.displayName || user.email}</p>
-            <p className="text-slate-400 uppercase text-[11px]">{role} Account</p>
+            <p className="text-blue-300">{formatRoleLabel(role)} Account</p>
           </div>
           <button
             type="button"
             onClick={signOutUser}
-            className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-slate-300 bg-slate-800 rounded-lg hover:bg-slate-700 hover:text-white transition-colors"
+            className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-slate-200 bg-slate-800 border border-slate-700 rounded-md hover:bg-slate-700 hover:text-white transition-colors"
           >
             <LogOut className="w-3.5 h-3.5" />
             Sign Out
@@ -344,29 +382,29 @@ const WorkspaceShell: React.FC = () => {
       </aside>
 
       {/* Main Content Column */}
-      <div className="flex-1 flex flex-col min-w-0">
-        {/* Top Bar */}
+      <div className="flex-1 flex flex-col min-w-0 bg-slate-50">
+        {/* Clean Single-Row Top Bar */}
         <header className="no-print sticky top-0 z-30 bg-white border-b border-slate-200 px-4 lg:px-8 h-16 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 flex-1 max-w-xl">
+          <div className="flex items-center gap-3 flex-1 max-w-md">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="lg:hidden p-2 text-slate-600 hover:text-slate-900"
+              className="lg:hidden p-2 -ml-2 text-slate-600 hover:text-slate-900"
               aria-label="Open menu"
             >
               <Menu className="w-5 h-5" />
             </button>
             <div className="relative flex-1">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={globalQuery}
                 onChange={(e) => setGlobalQuery(e.target.value)}
-                placeholder="Global search: products, invoices, customers, suppliers..."
-                className="w-full pl-9 pr-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                placeholder="Search products, invoices, parties..."
+                className="w-full pl-9 pr-3 py-1.5 text-sm bg-slate-50 border border-slate-200 rounded-md text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-blue-600 focus:outline-none transition-colors"
               />
               {searchResults.length > 0 && (
-                <div className="absolute left-0 right-0 mt-1.5 bg-white border border-slate-200 rounded-xl shadow-lg divide-y divide-slate-100 z-40 max-h-80 overflow-y-auto">
+                <div className="absolute left-0 right-0 mt-1.5 bg-white border border-slate-200 rounded-md divide-y divide-slate-100 z-40 max-h-80 overflow-y-auto">
                   {searchResults.map((res, idx) => (
                     <button
                       key={idx}
@@ -376,7 +414,7 @@ const WorkspaceShell: React.FC = () => {
                         setActiveTab(res.tab);
                         setGlobalQuery('');
                       }}
-                      className="w-full px-4 py-2.5 text-left hover:bg-slate-50"
+                      className="w-full px-4 py-2.5 text-left hover:bg-slate-50 transition-colors"
                     >
                       <p className="text-sm font-medium text-slate-900">{res.label}</p>
                       <p className="text-xs text-slate-500">{res.sub}</p>
@@ -387,38 +425,31 @@ const WorkspaceShell: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-3 relative shrink-0">
-            <button
-              type="button"
-              onClick={() => navigate('reports')}
-              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 whitespace-nowrap"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5" />
-              GST Reports
-            </button>
-
+          <div className="flex items-center gap-4 relative shrink-0">
             <button
               type="button"
               onClick={() => setShowNotifPanel((v) => !v)}
-              className="relative p-2 text-slate-600 hover:text-slate-900 rounded-lg hover:bg-slate-100"
-              aria-label="Notifications"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:text-slate-900 hover:bg-slate-100 rounded-md transition-colors whitespace-nowrap"
+              aria-label="Alerts"
             >
-              <Bell className="w-5 h-5" />
+              <Bell className="w-4 h-4" />
+              <span>Alerts</span>
               {notifications.length > 0 && (
-                <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 text-[10px] font-bold bg-red-600 text-white rounded-full flex items-center justify-center font-mono-tabular">
-                  {notifications.length}
+                <span className="font-mono-tabular text-red-600 font-semibold">
+                  ({notifications.length})
                 </span>
               )}
             </button>
 
             {showNotifPanel && (
-              <div className="absolute right-0 top-12 w-80 bg-white border border-slate-200 rounded-xl shadow-lg z-40 overflow-hidden">
+              <div className="absolute right-0 top-11 w-80 bg-white border border-slate-200 rounded-md z-40 overflow-hidden">
                 <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
-                  <span className="text-xs font-semibold text-slate-900">Alerts &amp; Notifications</span>
+                  <span className="text-xs font-semibold text-slate-900">Alerts</span>
                   <button
                     type="button"
                     onClick={() => setShowNotifPanel(false)}
-                    className="text-slate-400 hover:text-slate-600"
+                    className="text-slate-400 hover:text-slate-700"
+                    aria-label="Close alerts"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -435,11 +466,11 @@ const WorkspaceShell: React.FC = () => {
                           navigate(n.target);
                           setShowNotifPanel(false);
                         }}
-                        className="w-full px-4 py-3 text-left hover:bg-slate-50"
+                        className="w-full px-4 py-3 text-left hover:bg-slate-50 transition-colors"
                       >
                         <p
-                          className={`text-xs font-semibold ${
-                            n.severity === 'red' ? 'text-red-600' : 'text-amber-700'
+                          className={`text-xs font-medium ${
+                            n.severity === 'red' ? 'text-red-600' : 'text-orange-600'
                           }`}
                         >
                           {n.title}
@@ -455,7 +486,7 @@ const WorkspaceShell: React.FC = () => {
         </header>
 
         {/* Active Module Viewport */}
-        <main className="flex-1 p-4 lg:p-8 max-w-[1440px] w-full mx-auto">
+        <main className="flex-1 px-4 py-6 lg:px-8 lg:py-8 max-w-[1440px] w-full mx-auto">
           {activeTab === 'dashboard' && <DashboardPage onNavigate={navigate} />}
           {activeTab === 'products' && <ProductsPage />}
           {activeTab === 'inventory' && <InventoryPage />}
@@ -475,11 +506,11 @@ const WorkspaceShell: React.FC = () => {
         {toasts.map((t) => (
           <div
             key={t.id}
-            className={`pointer-events-auto px-4 py-3 rounded-xl border shadow-md flex items-center justify-between gap-3 text-sm ${
+            className={`pointer-events-auto px-4 py-3 rounded-md border flex items-center justify-between gap-3 text-sm ${
               t.type === 'error'
-                ? 'bg-red-50 border-red-200 text-red-900'
+                ? 'bg-red-50 border-red-200 text-red-700'
                 : t.type === 'success'
-                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                ? 'bg-green-50 border-green-200 text-green-700'
                 : 'bg-white border-slate-200 text-slate-900'
             }`}
           >
@@ -487,7 +518,8 @@ const WorkspaceShell: React.FC = () => {
             <button
               type="button"
               onClick={() => dismissToast(t.id)}
-              className="text-xs opacity-60 hover:opacity-100"
+              className="text-slate-500 hover:text-slate-900"
+              aria-label="Dismiss notification"
             >
               <X className="w-4 h-4" />
             </button>

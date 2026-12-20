@@ -1,10 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Download, FileSpreadsheet, Info } from 'lucide-react';
+import { Download, FileSpreadsheet } from 'lucide-react';
 import { collection, getDocs, query, where } from 'firebase/firestore';
 import { useApp } from '../context/AppContext';
 import { BUSINESS_ID, db } from '../lib/firebase';
 import type { SaleItemRecord } from '../types/domain';
 import { formatINR, round2, todayIsoDate } from '../utils/gst';
+import {
+  formatVariantRateLabel,
+  formatVariantStock,
+  formatVariantValuation,
+} from '../utils/variants';
 import { exportRowsToExcel } from '../utils/excelExport';
 import { generateReportPdf } from '../utils/pdfExport';
 
@@ -30,7 +35,7 @@ const REPORT_TABS: { key: ReportKey; label: string }[] = [
   { key: 'monthly_sales', label: 'Monthly Sales' },
   { key: 'annual_sales', label: 'Annual Sales' },
   { key: 'purchase_report', label: 'Purchases' },
-  { key: 'product_sales', label: 'Product-wise Sales' },
+  { key: 'product_sales', label: 'Product / Variant Sales' },
   { key: 'available_stock', label: 'Available Stock' },
   { key: 'low_stock', label: 'Low Stock' },
   { key: 'profit_margin', label: 'Profit & Margin' },
@@ -45,6 +50,7 @@ export const ReportsPage: React.FC = () => {
   const {
     business,
     products,
+    productVariants,
     sales,
     purchases,
     customers,
@@ -67,21 +73,34 @@ export const ReportsPage: React.FC = () => {
 
   useEffect(() => {
     if (report !== 'product_sales') return;
+    let cancelled = false;
     const loadAllSaleItems = async () => {
-      const finalized = sales.filter(
-        (s) => s.status === 'finalized' && s.invoiceDate >= fromDate && s.invoiceDate <= toDate
-      );
-      const collected: SaleItemRecord[] = [];
-      for (const s of finalized.slice(0, 80)) {
-        const snap = await getDocs(
-          query(collection(db, 'sales', s.id, 'items'), where('businessId', '==', BUSINESS_ID))
+      try {
+        const finalized = sales.filter(
+          (s) => s.status === 'finalized' && s.invoiceDate >= fromDate && s.invoiceDate <= toDate
         );
-        snap.docs.forEach((d) => collected.push(d.data() as SaleItemRecord));
+        const collected: SaleItemRecord[] = [];
+        for (const s of finalized.slice(0, 80)) {
+          if (cancelled) return;
+          const snap = await getDocs(
+            query(collection(db, 'sales', s.id, 'items'), where('businessId', '==', BUSINESS_ID))
+          );
+          snap.docs.forEach((d) => collected.push(d.data() as SaleItemRecord));
+        }
+        if (!cancelled) {
+          setSaleItemsCache(collected);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          notify('error', err instanceof Error ? err.message : 'Failed to load product-wise sales items.');
+        }
       }
-      setSaleItemsCache(collected);
     };
     loadAllSaleItems();
-  }, [report, sales, fromDate, toDate]);
+    return () => {
+      cancelled = true;
+    };
+  }, [report, sales, fromDate, toDate, notify]);
 
   const activeSalesInRange = useMemo(
     () =>
@@ -113,6 +132,14 @@ export const ReportsPage: React.FC = () => {
     () => debitNotes.filter((d) => d.noteDate >= fromDate && d.noteDate <= toDate),
     [debitNotes, fromDate, toDate]
   );
+
+  const productIdsWithVariants = useMemo(() => {
+    const s = new Set<string>();
+    productVariants.forEach((v) => {
+      if (v.active) s.add(v.productId);
+    });
+    return s;
+  }, [productVariants]);
 
   const reportData = useMemo((): {
     title: string;
@@ -265,32 +292,36 @@ export const ReportsPage: React.FC = () => {
       case 'product_sales': {
         const map = new Map<
           string,
-          { name: string; hsn: string; qty: number; taxable: number; gst: number; total: number }
+          { name: string; sku: string; hsn: string; qtyLabel: number; unit: string; taxable: number; gst: number; total: number }
         >();
         for (const it of saleItemsCache) {
-          const cur = map.get(it.productId) || {
+          const aggKey = it.variantId || it.productId;
+          const cur = map.get(aggKey) || {
             name: it.productName,
+            sku: it.sku || '',
             hsn: it.hsnCode,
-            qty: 0,
+            qtyLabel: 0,
+            unit: it.baseUnit || it.unit,
             taxable: 0,
             gst: 0,
             total: 0,
           };
-          cur.qty += it.quantity;
+          cur.qtyLabel += it.baseQty !== undefined ? it.baseQty : it.quantity;
           cur.taxable += it.taxableValue;
           cur.gst += it.cgstAmount + it.sgstAmount + it.igstAmount;
           cur.total += it.totalAmount;
-          map.set(it.productId, cur);
+          map.set(aggKey, cur);
         }
         const list = Array.from(map.values()).sort((a, b) => b.total - a.total);
         return {
-          title: 'Product-wise Sales Report',
+          title: 'Product & Variant-wise Sales Report',
           subtitle: `Period: ${fromDate} to ${toDate}`,
-          columns: ['Product Name', 'HSN', 'Qty Sold', 'Taxable (₹)', 'GST (₹)', 'Total Revenue (₹)'],
+          columns: ['Item / Variant', 'SKU', 'HSN', 'Qty Sold', 'Taxable (₹)', 'GST (₹)', 'Total Revenue (₹)'],
           rows: list.map((x) => [
             x.name,
+            x.sku || '-',
             x.hsn,
-            round2(x.qty),
+            `${round2(x.qtyLabel)} ${x.unit}`,
             x.taxable.toFixed(2),
             x.gst.toFixed(2),
             x.total.toFixed(2),
@@ -304,45 +335,92 @@ export const ReportsPage: React.FC = () => {
         };
       }
 
-      case 'available_stock':
-        return {
-          title: 'Available Stock Report',
-          subtitle: `As of ${today}`,
-          columns: ['Code', 'Product Name', 'Category', 'Available Qty', 'Unit', 'Cost Price', 'Stock Value (₹)'],
-          rows: products.map((p) => [
+      case 'available_stock': {
+        const prodMap = new Map(products.map((p) => [p.id, p]));
+        const rows: (string | number)[][] = [];
+        let totalCostVal = 0;
+
+        for (const v of productVariants) {
+          if (!v.active) continue;
+          const parent = prodMap.get(v.productId);
+          const val = formatVariantValuation(v.currentStock, v.purchasePrice, v.baseUnit, v.rateUnit);
+          totalCostVal += val;
+          rows.push([
+            v.sku,
+            `${v.productName} — ${v.variantName}`,
+            parent?.categoryName || '-',
+            formatVariantStock(v.currentStock, v.baseUnit, v.variantType),
+            v.variantType === 'grade' ? `Grade (${v.displayUnit})` : v.baseUnit,
+            `${v.purchasePrice.toFixed(2)} ${formatVariantRateLabel(v.rateUnit)}`,
+            val.toFixed(2),
+          ]);
+        }
+
+        for (const p of products) {
+          if (productIdsWithVariants.has(p.id)) continue;
+          const val = round2(Math.max(0, p.currentStock) * p.purchasePrice);
+          totalCostVal += val;
+          rows.push([
             p.productCode,
             p.name,
             p.categoryName,
-            p.currentStock,
+            `${p.currentStock} ${p.unit}`,
             p.unit,
             p.purchasePrice.toFixed(2),
-            (Math.max(0, p.currentStock) * p.purchasePrice).toFixed(2),
-          ]),
+            val.toFixed(2),
+          ]);
+        }
+
+        return {
+          title: 'Available Stock Report (Products & Variants)',
+          subtitle: `As of ${today}`,
+          columns: ['Code / SKU', 'Product / Variant', 'Category', 'Available Stock', 'Base Unit', 'Cost Price', 'Stock Value (₹)'],
+          rows,
           summary: [
             {
               label: 'Total Inventory Cost Value',
-              value: formatINR(
-                products.reduce((s, p) => s + Math.max(0, p.currentStock) * p.purchasePrice, 0)
-              ),
+              value: formatINR(round2(totalCostVal)),
+            },
+            {
+              label: 'Active Stock Lines',
+              value: String(rows.length),
             },
           ],
         };
+      }
 
       case 'low_stock': {
-        const low = products.filter((p) => p.active && p.currentStock <= p.minStockLevel);
+        const rows: (string | number)[][] = [];
+        for (const v of productVariants) {
+          if (!v.active || v.currentStock > v.minStockLevel) continue;
+          rows.push([
+            v.sku,
+            `${v.productName} — ${v.variantName}`,
+            formatVariantStock(v.currentStock, v.baseUnit, v.variantType),
+            `${v.minStockLevel} ${v.baseUnit}`,
+            v.variantType === 'grade' ? `Grade (${v.displayUnit})` : v.baseUnit,
+            v.currentStock <= 0 ? 'OUT OF STOCK' : 'LOW STOCK',
+          ]);
+        }
+        for (const p of products) {
+          if (!p.active || productIdsWithVariants.has(p.id) || p.currentStock > p.minStockLevel) {
+            continue;
+          }
+          rows.push([
+            p.productCode,
+            p.name,
+            `${p.currentStock} ${p.unit}`,
+            `${p.minStockLevel} ${p.unit}`,
+            p.unit,
+            p.currentStock <= 0 ? 'OUT OF STOCK' : 'LOW STOCK',
+          ]);
+        }
         return {
           title: 'Low-Stock & Out-of-Stock Report',
           subtitle: `As of ${today}`,
-          columns: ['Code', 'Product Name', 'Available', 'Min Level', 'Unit', 'Status'],
-          rows: low.map((p) => [
-            p.productCode,
-            p.name,
-            p.currentStock,
-            p.minStockLevel,
-            p.unit,
-            p.currentStock <= 0 ? 'OUT OF STOCK' : 'LOW STOCK',
-          ]),
-          summary: [{ label: 'Products Needing Reorder', value: String(low.length) }],
+          columns: ['Code / SKU', 'Product / Variant', 'Available', 'Min Level', 'Unit', 'Status'],
+          rows,
+          summary: [{ label: 'Items Needing Reorder', value: String(rows.length) }],
         };
       }
 
@@ -431,13 +509,25 @@ export const ReportsPage: React.FC = () => {
       }
 
       case 'gst_summary': {
-        const outCgst = activeSalesInRange.reduce((s, x) => s + x.cgstTotal, 0) - creditNotesInRange.reduce((s, c) => s + c.cgstTotal, 0);
-        const outSgst = activeSalesInRange.reduce((s, x) => s + x.sgstTotal, 0) - creditNotesInRange.reduce((s, c) => s + c.sgstTotal, 0);
-        const outIgst = activeSalesInRange.reduce((s, x) => s + x.igstTotal, 0) - creditNotesInRange.reduce((s, c) => s + c.igstTotal, 0);
+        const outCgst =
+          activeSalesInRange.reduce((s, x) => s + x.cgstTotal, 0) -
+          creditNotesInRange.reduce((s, c) => s + c.cgstTotal, 0);
+        const outSgst =
+          activeSalesInRange.reduce((s, x) => s + x.sgstTotal, 0) -
+          creditNotesInRange.reduce((s, c) => s + c.sgstTotal, 0);
+        const outIgst =
+          activeSalesInRange.reduce((s, x) => s + x.igstTotal, 0) -
+          creditNotesInRange.reduce((s, c) => s + c.igstTotal, 0);
 
-        const inCgst = activePurchasesInRange.reduce((s, x) => s + x.cgstTotal, 0) - debitNotesInRange.reduce((s, d) => s + d.cgstTotal, 0);
-        const inSgst = activePurchasesInRange.reduce((s, x) => s + x.sgstTotal, 0) - debitNotesInRange.reduce((s, d) => s + d.sgstTotal, 0);
-        const inIgst = activePurchasesInRange.reduce((s, x) => s + x.igstTotal, 0) - debitNotesInRange.reduce((s, d) => s + d.igstTotal, 0);
+        const inCgst =
+          activePurchasesInRange.reduce((s, x) => s + x.cgstTotal, 0) -
+          debitNotesInRange.reduce((s, d) => s + d.cgstTotal, 0);
+        const inSgst =
+          activePurchasesInRange.reduce((s, x) => s + x.sgstTotal, 0) -
+          debitNotesInRange.reduce((s, d) => s + d.sgstTotal, 0);
+        const inIgst =
+          activePurchasesInRange.reduce((s, x) => s + x.igstTotal, 0) -
+          debitNotesInRange.reduce((s, d) => s + d.igstTotal, 0);
 
         const netTotal = round2(outCgst + outSgst + outIgst - (inCgst + inSgst + inIgst));
         return {
@@ -521,8 +611,9 @@ export const ReportsPage: React.FC = () => {
     fromDate,
     toDate,
     sales,
-    purchases,
     products,
+    productVariants,
+    productIdsWithVariants,
     customers,
     suppliers,
     expensesInRange,
@@ -563,24 +654,24 @@ export const ReportsPage: React.FC = () => {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Reports &amp; GST Analytics</h1>
-          <p className="text-sm text-slate-500">
-            Sales, stock, profit &amp; margin, outstanding balances, and GST reconciliation summaries
+          <h1 className="text-2xl font-semibold text-slate-900 tracking-tight">Reports &amp; GST Analytics</h1>
+          <p className="text-sm text-slate-500 mt-0.5">
+            Sales, variant-level stock, low-stock alerts, profit &amp; margin, outstanding balances, and GST summaries
           </p>
         </div>
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={handleExportExcel}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-800 bg-white border border-slate-200 rounded-md hover:bg-slate-50 transition-colors"
           >
-            <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
+            <FileSpreadsheet className="w-4 h-4 text-slate-600" />
             Export Excel
           </button>
           <button
             type="button"
             onClick={handleExportPdf}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 transition-colors"
           >
             <Download className="w-4 h-4" />
             Export PDF
@@ -589,17 +680,17 @@ export const ReportsPage: React.FC = () => {
       </div>
 
       {/* Report Selector Tabs & Date Range */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-4">
-        <div className="flex flex-wrap gap-1.5">
+      <div className="space-y-4">
+        <div className="flex items-center gap-5 border-b border-slate-200 overflow-x-auto pb-0">
           {REPORT_TABS.map((t) => (
             <button
               key={t.key}
               type="button"
               onClick={() => setReport(t.key)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
+              className={`pb-2.5 text-xs sm:text-sm whitespace-nowrap transition-colors -mb-px border-b-2 ${
                 report === t.key
-                  ? 'bg-slate-900 text-white'
-                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  ? 'border-blue-600 text-slate-900 font-medium'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
               }`}
             >
               {t.label}
@@ -607,14 +698,14 @@ export const ReportsPage: React.FC = () => {
           ))}
         </div>
 
-        <div className="flex flex-wrap items-center gap-4 pt-2 border-t border-slate-100 text-xs">
+        <div className="flex flex-wrap items-center gap-4 text-xs">
           <div className="flex items-center gap-2">
             <span className="text-slate-500 font-medium">From:</span>
             <input
               type="date"
               value={fromDate}
               onChange={(e) => setFromDate(e.target.value)}
-              className="px-2.5 py-1.5 border border-slate-200 rounded-lg font-mono-tabular"
+              className="px-2.5 py-1.5 border border-slate-200 rounded-md font-mono-tabular bg-white focus:border-blue-600 focus:outline-none"
             />
           </div>
           <div className="flex items-center gap-2">
@@ -623,49 +714,54 @@ export const ReportsPage: React.FC = () => {
               type="date"
               value={toDate}
               onChange={(e) => setToDate(e.target.value)}
-              className="px-2.5 py-1.5 border border-slate-200 rounded-lg font-mono-tabular"
+              className="px-2.5 py-1.5 border border-slate-200 rounded-md font-mono-tabular bg-white focus:border-blue-600 focus:outline-none"
             />
           </div>
         </div>
       </div>
 
       {(report === 'gst_summary' || report === 'input_tax' || report === 'output_tax') && (
-        <div className="bg-blue-50 border border-blue-200 rounded-xl px-4 py-3 flex items-start gap-2.5 text-xs text-blue-900">
-          <Info className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
-          <p>
-            GST reports provide ledger-backed tax summaries for GSTR-1 / GSTR-3B reconciliation. Review with your Chartered Accountant or GST portal before filing; this system does not auto-submit returns to the GSTN portal.
-          </p>
-        </div>
+        <p className="border-l-2 border-slate-300 pl-3 text-xs text-slate-600 max-w-3xl">
+          GST reports provide ledger-backed tax summaries for GSTR-1 / GSTR-3B reconciliation. Review with your Chartered Accountant or GST portal before filing; this system does not auto-submit returns to the GSTN portal.
+        </p>
       )}
 
-      {/* Summary Bar */}
+      {/* Summary Strip */}
       {reportData.summary.length > 0 && (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div
+          className={`grid grid-cols-1 border-y border-slate-200 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 ${
+            reportData.summary.length === 1
+              ? 'sm:grid-cols-1'
+              : reportData.summary.length === 2
+              ? 'sm:grid-cols-2'
+              : 'sm:grid-cols-3'
+          }`}
+        >
           {reportData.summary.map((s) => (
-            <div key={s.label} className="bg-white border border-slate-200 rounded-xl p-4">
+            <div key={s.label} className="py-4 sm:px-5 first:sm:pl-0 last:sm:pr-0">
               <p className="text-xs font-medium text-slate-500">{s.label}</p>
-              <p className="text-lg font-bold text-slate-900 font-mono-tabular mt-1">{s.value}</p>
+              <p className="text-xl font-semibold text-slate-900 font-mono-tabular mt-1">{s.value}</p>
             </div>
           ))}
         </div>
       )}
 
       {/* Report Table */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
+      <div className="border-t border-slate-200 overflow-hidden">
+        <div className="py-3.5 border-b border-slate-200 flex items-center justify-between">
           <div>
             <h2 className="text-base font-semibold text-slate-900">{reportData.title}</h2>
             <p className="text-xs text-slate-500">{reportData.subtitle}</p>
           </div>
-          <span className="text-xs text-slate-400 font-mono-tabular">{reportData.rows.length} rows</span>
+          <span className="text-xs text-slate-500 font-mono-tabular">{reportData.rows.length} rows</span>
         </div>
         {reportData.rows.length === 0 ? (
-          <div className="p-10 text-center text-sm text-slate-500">
+          <div className="py-12 text-center text-sm text-slate-500">
             No matching transactions for this report and date range.
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm text-left">
+            <table className="w-full text-sm text-left bg-white">
               <thead className="bg-slate-50 text-xs text-slate-500 border-b border-slate-200">
                 <tr>
                   {reportData.columns.map((c) => (

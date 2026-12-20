@@ -92,6 +92,42 @@ export interface ProductRecord {
   currentStock: number;
   minStockLevel: number;
   active: boolean;
+  hasVariants?: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type VariantType = 'packet' | 'loose' | 'grade';
+export type VariantDisplayUnit = 'g' | 'kg' | 'mm' | 'packet';
+export type VariantBaseUnit = 'g' | 'packet' | 'mm';
+export type VariantRateUnit = 'packet' | 'kg' | 'g';
+
+export interface ProductVariantRecord {
+  id: string;
+  businessId: string;
+  productId: string;
+  productName: string;
+  sku: string;
+  variantName: string;
+  variantType: VariantType;
+  sizeValue: number;
+  displayUnit: VariantDisplayUnit;
+  baseUnit: VariantBaseUnit;
+  rateUnit: VariantRateUnit;
+  weightInGrams: number;
+  isLoose: boolean;
+  priceLocked: boolean;
+  purchasePrice: number;
+  sellingPrice: number;
+  openingStock: number;
+  purchasedQty: number;
+  soldQty: number;
+  salesReturnedQty: number;
+  purchaseReturnedQty: number;
+  adjustmentQty: number;
+  currentStock: number;
+  minStockLevel: number;
+  active: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -168,6 +204,12 @@ export interface PurchaseItemRecord {
   purchaseId: string;
   productId: string;
   productName: string;
+  variantId?: string;
+  variantName?: string;
+  sku?: string;
+  baseUnit?: VariantBaseUnit;
+  billingUnit?: VariantDisplayUnit;
+  baseQty?: number;
   hsnCode: string;
   unit: string;
   quantity: number;
@@ -226,6 +268,12 @@ export interface SaleItemRecord {
   saleId: string;
   productId: string;
   productName: string;
+  variantId?: string;
+  variantName?: string;
+  sku?: string;
+  baseUnit?: VariantBaseUnit;
+  billingUnit?: VariantDisplayUnit;
+  baseQty?: number;
   hsnCode: string;
   unit: string;
   quantity: number;
@@ -257,6 +305,9 @@ export interface StockMovementRecord {
   productId: string;
   productName: string;
   productCode: string;
+  variantId?: string;
+  variantName?: string;
+  unit?: string;
   movementType: StockMovementType;
   quantityDelta: number;
   previousStock: number;
@@ -313,6 +364,9 @@ export interface ReturnItemRecord {
   returnId: string;
   productId: string;
   productName: string;
+  variantId?: string;
+  variantName?: string;
+  baseQty?: number;
   quantity: number;
   rate: number;
   gstRate: number;

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Download, Printer, Receipt, Search } from 'lucide-react';
+import { Download, Printer, Search } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { getSaleItems, incrementPrintCount } from '../services/firestoreService';
 import type { SaleItemRecord, SaleRecord } from '../types/domain';
@@ -108,19 +108,21 @@ export const GstBillingPage: React.FC<GstBillingPageProps> = ({ initialSaleId })
 
   return (
     <div className="space-y-6">
-      <div className="no-print flex flex-wrap items-center justify-between gap-4">
+      <div className="no-print space-y-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">GST Billing &amp; Tax Invoices</h1>
-          <p className="text-sm text-slate-500">
+          <h1 className="text-2xl font-semibold text-slate-900 tracking-tight">GST Billing &amp; Tax Invoices</h1>
+          <p className="text-sm text-slate-500 mt-0.5">
             Rule 46 CGST compliant A4 Tax Invoices, 80mm Thermal Receipts, Duplicate Printing, Credit &amp; Debit Notes
           </p>
         </div>
-        <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
+        <div className="flex items-center gap-6 border-b border-slate-200 overflow-x-auto">
           <button
             type="button"
             onClick={() => setTab('invoices')}
-            className={`px-3.5 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
-              tab === 'invoices' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+            className={`pb-2.5 text-sm whitespace-nowrap transition-colors -mb-px border-b-2 ${
+              tab === 'invoices'
+                ? 'border-blue-600 text-slate-900 font-medium'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
             }`}
           >
             Tax Invoices ({sales.length})
@@ -128,8 +130,10 @@ export const GstBillingPage: React.FC<GstBillingPageProps> = ({ initialSaleId })
           <button
             type="button"
             onClick={() => setTab('credit_notes')}
-            className={`px-3.5 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
-              tab === 'credit_notes' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+            className={`pb-2.5 text-sm whitespace-nowrap transition-colors -mb-px border-b-2 ${
+              tab === 'credit_notes'
+                ? 'border-blue-600 text-slate-900 font-medium'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
             }`}
           >
             Credit Notes ({creditNotes.length})
@@ -137,8 +141,10 @@ export const GstBillingPage: React.FC<GstBillingPageProps> = ({ initialSaleId })
           <button
             type="button"
             onClick={() => setTab('debit_notes')}
-            className={`px-3.5 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
-              tab === 'debit_notes' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+            className={`pb-2.5 text-sm whitespace-nowrap transition-colors -mb-px border-b-2 ${
+              tab === 'debit_notes'
+                ? 'border-blue-600 text-slate-900 font-medium'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
             }`}
           >
             Debit Notes ({debitNotes.length})
@@ -149,8 +155,8 @@ export const GstBillingPage: React.FC<GstBillingPageProps> = ({ initialSaleId })
       {tab === 'invoices' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Left Invoice History List */}
-          <div className="no-print lg:col-span-4 bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col max-h-[780px]">
-            <div className="p-3 border-b border-slate-200">
+          <div className="no-print lg:col-span-4 lg:border-r lg:border-slate-200 lg:pr-5 flex flex-col max-h-[780px]">
+            <div className="pb-3 border-b border-slate-200">
               <div className="relative">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
@@ -158,13 +164,13 @@ export const GstBillingPage: React.FC<GstBillingPageProps> = ({ initialSaleId })
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Search invoice no or customer..."
-                  className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-lg"
+                  className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-md bg-white focus:border-blue-600 focus:outline-none"
                 />
               </div>
             </div>
             <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
               {sortedSales.length === 0 ? (
-                <div className="p-8 text-center text-sm text-slate-500">
+                <div className="py-10 text-center text-sm text-slate-500">
                   No invoices generated yet.
                 </div>
               ) : (
@@ -173,8 +179,8 @@ export const GstBillingPage: React.FC<GstBillingPageProps> = ({ initialSaleId })
                     key={s.id}
                     type="button"
                     onClick={() => loadSale(s)}
-                    className={`w-full p-3.5 text-left hover:bg-slate-50 transition-colors ${
-                      selectedSale?.id === s.id ? 'bg-blue-50/70' : ''
+                    className={`w-full px-3 py-3 text-left hover:bg-slate-50 transition-colors ${
+                      selectedSale?.id === s.id ? 'bg-slate-100' : ''
                     }`}
                   >
                     <div className="flex items-center justify-between">
@@ -198,8 +204,8 @@ export const GstBillingPage: React.FC<GstBillingPageProps> = ({ initialSaleId })
                           s.status === 'cancelled'
                             ? 'text-red-600 font-medium'
                             : s.paymentStatus === 'paid'
-                            ? 'text-emerald-700 font-medium'
-                            : 'text-amber-700 font-medium'
+                            ? 'text-green-600 font-medium'
+                            : 'text-orange-600 font-medium'
                         }
                       >
                         {s.status === 'cancelled' ? 'Cancelled' : s.paymentStatus.toUpperCase()}
@@ -215,13 +221,15 @@ export const GstBillingPage: React.FC<GstBillingPageProps> = ({ initialSaleId })
           <div className="lg:col-span-8 space-y-4">
             {selectedSale ? (
               <>
-                <div className="no-print bg-white border border-slate-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                <div className="no-print border-b border-slate-200 pb-3 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-5">
                     <button
                       type="button"
                       onClick={() => setFormat('a4')}
-                      className={`px-3 py-1.5 text-xs font-medium rounded-md ${
-                        format === 'a4' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+                      className={`pb-1 text-sm transition-colors border-b-2 ${
+                        format === 'a4'
+                          ? 'border-blue-600 text-slate-900 font-medium'
+                          : 'border-transparent text-slate-500 hover:text-slate-800'
                       }`}
                     >
                       A4 Tax Invoice
@@ -229,8 +237,10 @@ export const GstBillingPage: React.FC<GstBillingPageProps> = ({ initialSaleId })
                     <button
                       type="button"
                       onClick={() => setFormat('thermal')}
-                      className={`px-3 py-1.5 text-xs font-medium rounded-md ${
-                        format === 'thermal' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+                      className={`pb-1 text-sm transition-colors border-b-2 ${
+                        format === 'thermal'
+                          ? 'border-blue-600 text-slate-900 font-medium'
+                          : 'border-transparent text-slate-500 hover:text-slate-800'
                       }`}
                     >
                       80mm Thermal Receipt
@@ -242,7 +252,7 @@ export const GstBillingPage: React.FC<GstBillingPageProps> = ({ initialSaleId })
                       type="button"
                       onClick={handleDownloadPdf}
                       disabled={loadingItems}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 transition-colors whitespace-nowrap disabled:opacity-50"
                     >
                       <Download className="w-4 h-4" />
                       Download PDF
@@ -251,7 +261,7 @@ export const GstBillingPage: React.FC<GstBillingPageProps> = ({ initialSaleId })
                       type="button"
                       onClick={handlePrint}
                       disabled={loadingItems}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap disabled:opacity-50"
                     >
                       <Printer className="w-4 h-4" />
                       {selectedSale.printCount > 0 ? 'Print Duplicate' : 'Print Invoice'}
@@ -260,7 +270,7 @@ export const GstBillingPage: React.FC<GstBillingPageProps> = ({ initialSaleId })
                 </div>
 
                 {format === 'a4' ? (
-                  <div className="print-a4 bg-white border border-slate-300 rounded-xl p-8 space-y-6 text-slate-900 text-xs">
+                  <div className="print-a4 bg-white border border-slate-300 p-8 space-y-6 text-slate-900 text-xs">
                     {/* Header */}
                     <div className="flex items-start justify-between border-b border-slate-300 pb-4">
                       <div className="space-y-1">
@@ -286,9 +296,9 @@ export const GstBillingPage: React.FC<GstBillingPageProps> = ({ initialSaleId })
                         </p>
                       </div>
                       <div className="text-right space-y-1">
-                        <p className="text-base font-bold text-blue-800">TAX INVOICE</p>
+                        <p className="text-base font-bold text-slate-900 tracking-wide">TAX INVOICE</p>
                         {selectedSale.printCount > 0 && (
-                          <p className="text-[11px] font-semibold text-amber-700">
+                          <p className="text-[11px] font-semibold text-orange-600">
                             DUPLICATE FOR RECIPIENT
                           </p>
                         )}
@@ -492,7 +502,7 @@ export const GstBillingPage: React.FC<GstBillingPageProps> = ({ initialSaleId })
                           <span className="font-mono-tabular">{formatINR(selectedSale.paidAmount)}</span>
                         </div>
                         {selectedSale.balanceDue > 0 && (
-                          <div className="flex justify-between font-semibold text-amber-700">
+                          <div className="flex justify-between font-semibold text-orange-600">
                             <span>Balance Due</span>
                             <span className="font-mono-tabular">{formatINR(selectedSale.balanceDue)}</span>
                           </div>
@@ -526,7 +536,7 @@ export const GstBillingPage: React.FC<GstBillingPageProps> = ({ initialSaleId })
                   </div>
                 ) : (
                   /* Thermal 80mm Receipt */
-                  <div className="print-thermal mx-auto w-[320px] bg-white border border-slate-300 rounded-lg p-5 font-mono text-xs text-slate-900 space-y-3">
+                  <div className="print-thermal mx-auto w-[320px] bg-white border border-slate-300 p-5 font-mono text-xs text-slate-900 space-y-3">
                     <div className="text-center space-y-0.5 border-b border-dashed border-slate-400 pb-2">
                       <p className="font-bold text-sm">JP TRADERS</p>
                       <p className="font-semibold">TAX INVOICE</p>
@@ -612,8 +622,7 @@ export const GstBillingPage: React.FC<GstBillingPageProps> = ({ initialSaleId })
                 )}
               </>
             ) : (
-              <div className="bg-white border border-slate-200 rounded-xl p-12 text-center text-sm text-slate-500 space-y-2">
-                <Receipt className="w-8 h-8 text-slate-300 mx-auto" />
+              <div className="border-t border-slate-200 py-16 text-center text-sm text-slate-500">
                 <p>Select an invoice from the left list to view, print, or download PDF.</p>
               </div>
             )}
@@ -622,14 +631,14 @@ export const GstBillingPage: React.FC<GstBillingPageProps> = ({ initialSaleId })
       )}
 
       {tab === 'credit_notes' && (
-        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="border-t border-slate-200 overflow-hidden">
           {creditNotes.length === 0 ? (
-            <div className="p-10 text-center text-sm text-slate-500">
+            <div className="py-12 text-center text-sm text-slate-500">
               No credit notes issued yet. Record a Sales Return to issue a GST Credit Note.
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-sm text-left">
+              <table className="w-full text-sm text-left bg-white">
                 <thead className="bg-slate-50 text-xs text-slate-500 border-b border-slate-200">
                   <tr>
                     <th className="px-4 py-3 font-medium">Credit Note No</th>
@@ -667,14 +676,14 @@ export const GstBillingPage: React.FC<GstBillingPageProps> = ({ initialSaleId })
       )}
 
       {tab === 'debit_notes' && (
-        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="border-t border-slate-200 overflow-hidden">
           {debitNotes.length === 0 ? (
-            <div className="p-10 text-center text-sm text-slate-500">
+            <div className="py-12 text-center text-sm text-slate-500">
               No debit notes issued yet. Record a Purchase Return to issue a GST Debit Note.
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-sm text-left">
+              <table className="w-full text-sm text-left bg-white">
                 <thead className="bg-slate-50 text-xs text-slate-500 border-b border-slate-200">
                   <tr>
                     <th className="px-4 py-3 font-medium">Debit Note No</th>

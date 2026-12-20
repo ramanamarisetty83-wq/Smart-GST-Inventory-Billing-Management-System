@@ -1,12 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import {
-  Database,
-  Download,
-  Shield,
-  Trash2,
-  Upload,
-  UserPlus,
-} from 'lucide-react';
+import { Download, Trash2, Upload } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import {
   createStaffInvite,
@@ -69,6 +62,11 @@ export const SettingsPage: React.FC = () => {
         {
           ...form,
           gstin: form.gstin.trim().toUpperCase(),
+          nextInvoiceNumber: Math.max(1, Math.floor(Number(form.nextInvoiceNumber) || 1)),
+          nextPurchaseNumber: Math.max(1, Math.floor(Number(form.nextPurchaseNumber) || 1)),
+          nextCreditNoteNumber: Math.max(1, Math.floor(Number(form.nextCreditNoteNumber) || 1)),
+          nextDebitNoteNumber: Math.max(1, Math.floor(Number(form.nextDebitNoteNumber) || 1)),
+          nextReturnNumber: Math.max(1, Math.floor(Number(form.nextReturnNumber) || 1)),
         },
         actor
       );
@@ -90,6 +88,10 @@ export const SettingsPage: React.FC = () => {
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
+        if (reader.result.length > 200000) {
+          notify('error', 'Encoded logo is too large. Please pick a smaller image.');
+          return;
+        }
         setForm((prev) => ({ ...prev, logoDataUrl: reader.result as string }));
       }
     };
@@ -154,19 +156,21 @@ export const SettingsPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="space-y-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Settings &amp; Administration</h1>
-          <p className="text-sm text-slate-500">
+          <h1 className="text-2xl font-semibold text-slate-900 tracking-tight">Settings &amp; Administration</h1>
+          <p className="text-sm text-slate-500 mt-0.5">
             Configure JP Traders GST details, invoice numbering, team roles, audit logs, and backups
           </p>
         </div>
-        <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
+        <div className="flex items-center gap-6 border-b border-slate-200 overflow-x-auto">
           <button
             type="button"
             onClick={() => setTab('business')}
-            className={`px-3.5 py-1.5 text-xs font-medium rounded-md ${
-              tab === 'business' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+            className={`pb-2.5 text-sm whitespace-nowrap transition-colors -mb-px border-b-2 ${
+              tab === 'business'
+                ? 'border-blue-600 text-slate-900 font-medium'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
             }`}
           >
             Business &amp; GST
@@ -176,8 +180,10 @@ export const SettingsPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setTab('team')}
-                className={`px-3.5 py-1.5 text-xs font-medium rounded-md ${
-                  tab === 'team' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+                className={`pb-2.5 text-sm whitespace-nowrap transition-colors -mb-px border-b-2 ${
+                  tab === 'team'
+                    ? 'border-blue-600 text-slate-900 font-medium'
+                    : 'border-transparent text-slate-500 hover:text-slate-800'
                 }`}
               >
                 Team &amp; Roles
@@ -185,8 +191,10 @@ export const SettingsPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setTab('audit')}
-                className={`px-3.5 py-1.5 text-xs font-medium rounded-md ${
-                  tab === 'audit' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+                className={`pb-2.5 text-sm whitespace-nowrap transition-colors -mb-px border-b-2 ${
+                  tab === 'audit'
+                    ? 'border-blue-600 text-slate-900 font-medium'
+                    : 'border-transparent text-slate-500 hover:text-slate-800'
                 }`}
               >
                 Audit Logs
@@ -194,8 +202,10 @@ export const SettingsPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setTab('backup')}
-                className={`px-3.5 py-1.5 text-xs font-medium rounded-md ${
-                  tab === 'backup' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+                className={`pb-2.5 text-sm whitespace-nowrap transition-colors -mb-px border-b-2 ${
+                  tab === 'backup'
+                    ? 'border-blue-600 text-slate-900 font-medium'
+                    : 'border-transparent text-slate-500 hover:text-slate-800'
                 }`}
               >
                 Backup &amp; Recovery
@@ -206,8 +216,8 @@ export const SettingsPage: React.FC = () => {
       </div>
 
       {tab === 'business' && (
-        <form onSubmit={handleSaveBusiness} className="bg-white border border-slate-200 rounded-xl p-6 space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pb-4 border-b border-slate-100 text-sm">
+        <form onSubmit={handleSaveBusiness} className="space-y-6">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pb-5 border-b border-slate-200 text-sm">
             <div>
               <span className="text-xs text-slate-500">Business Name</span>
               <p className="font-semibold text-slate-900">{form.businessName}</p>
@@ -227,9 +237,9 @@ export const SettingsPage: React.FC = () => {
           </div>
 
           {role !== 'admin' && (
-            <div className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-2.5 text-xs text-amber-800">
+            <p className="border-l-2 border-orange-600 pl-3 text-xs text-orange-700">
               Only Administrators can edit JP Traders GSTIN, address, bank details, and invoice numbering settings.
-            </div>
+            </p>
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -389,11 +399,11 @@ export const SettingsPage: React.FC = () => {
           </div>
 
           {role === 'admin' && (
-            <div className="flex justify-end pt-4 border-t border-slate-100">
+            <div className="flex justify-end pt-4 border-t border-slate-200">
               <button
                 type="submit"
                 disabled={saving}
-                className="px-5 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-50"
+                className="px-5 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 transition-colors disabled:opacity-50"
               >
                 {saving ? 'Saving Settings...' : 'Save Business Configuration'}
               </button>
@@ -403,12 +413,9 @@ export const SettingsPage: React.FC = () => {
       )}
 
       {tab === 'team' && role === 'admin' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <form onSubmit={handleInviteStaff} className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-            <div className="flex items-center gap-2">
-              <UserPlus className="w-4 h-4 text-blue-600" />
-              <h2 className="text-base font-semibold text-slate-900">Authorize Staff / Admin</h2>
-            </div>
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+          <form onSubmit={handleInviteStaff} className="lg:border-r lg:border-slate-200 lg:pr-8 space-y-4">
+            <h2 className="text-base font-semibold text-slate-900">Authorize Staff / Admin</h2>
             <p className="text-xs text-slate-500">
               Staff sign in with their Google account. Staff can bill sales, record purchases, and view reports; Admins also manage settings, invoice cancellations, stock adjustments, and backups.
             </p>
@@ -447,21 +454,20 @@ export const SettingsPage: React.FC = () => {
             <button
               type="submit"
               disabled={saving}
-              className="w-full py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700"
+              className="w-full py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 transition-colors disabled:opacity-50"
             >
               Add Authorized User
             </button>
           </form>
 
-          <div className="lg:col-span-2 space-y-4">
-            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-slate-200 flex items-center gap-2">
-                <Shield className="w-4 h-4 text-slate-600" />
+          <div className="lg:col-span-2 space-y-6">
+            <div>
+              <div className="pb-3 border-b border-slate-200">
                 <h3 className="text-sm font-semibold text-slate-900">Active Team Accounts</h3>
               </div>
               <div className="divide-y divide-slate-100">
                 {staffRoles.map((sr) => (
-                  <div key={sr.id} className="px-5 py-3 flex items-center justify-between gap-4 text-sm">
+                  <div key={sr.id} className="py-3 flex items-center justify-between gap-4 text-sm">
                     <div>
                       <p className="font-medium text-slate-900">{sr.displayName}</p>
                       <p className="text-xs text-slate-500">{sr.email}</p>
@@ -477,10 +483,14 @@ export const SettingsPage: React.FC = () => {
                               role: e.target.value as UserRole,
                               active: sr.active,
                               email: sr.email,
-                              displayName: sr.displayName,
+                              displayName: sr.displayName || sr.email,
                             },
                             actor!
-                          ).then(() => notify('success', 'Role updated.'))
+                          )
+                            .then(() => notify('success', 'Role updated.'))
+                            .catch((err) =>
+                              notify('error', err instanceof Error ? err.message : 'Failed to update role.')
+                            )
                         }
                         className="px-2.5 py-1 text-xs border border-slate-200 rounded bg-white"
                       >
@@ -497,13 +507,17 @@ export const SettingsPage: React.FC = () => {
                               role: sr.role,
                               active: !sr.active,
                               email: sr.email,
-                              displayName: sr.displayName,
+                              displayName: sr.displayName || sr.email,
                             },
                             actor!
-                          ).then(() => notify('info', 'Account status updated.'))
+                          )
+                            .then(() => notify('info', 'Account status updated.'))
+                            .catch((err) =>
+                              notify('error', err instanceof Error ? err.message : 'Failed to update account status.')
+                            )
                         }
                         className={`text-xs font-medium ${
-                          sr.active ? 'text-emerald-700' : 'text-red-600'
+                          sr.active ? 'text-green-600' : 'text-red-600'
                         }`}
                       >
                         {sr.active ? 'Active' : 'Suspended'}
@@ -515,21 +529,28 @@ export const SettingsPage: React.FC = () => {
             </div>
 
             {staffInvites.length > 0 && (
-              <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-                <div className="px-5 py-3 border-b border-slate-200">
+              <div>
+                <div className="pb-3 border-b border-slate-200">
                   <h3 className="text-sm font-semibold text-slate-900">Pending &amp; Active Invites</h3>
                 </div>
                 <div className="divide-y divide-slate-100">
                   {staffInvites.map((inv) => (
-                    <div key={inv.id} className="px-5 py-3 flex items-center justify-between text-sm">
+                    <div key={inv.id} className="py-3 flex items-center justify-between text-sm">
                       <div>
                         <p className="font-medium text-slate-900">{inv.email}</p>
-                        <p className="text-xs text-slate-500 uppercase">{inv.role}</p>
+                        <p className="text-xs text-slate-500 capitalize">{inv.role}</p>
                       </div>
                       <button
                         type="button"
-                        onClick={() => deleteStaffInvite(inv.id, actor!).then(() => notify('info', 'Invite removed.'))}
-                        className="p-1.5 text-slate-400 hover:text-red-600"
+                        aria-label={`Remove invite for ${inv.email}`}
+                        onClick={() =>
+                          deleteStaffInvite(inv.id, actor!)
+                            .then(() => notify('info', 'Invite removed.'))
+                            .catch((err) =>
+                              notify('error', err instanceof Error ? err.message : 'Failed to remove invite.')
+                            )
+                        }
+                        className="p-1.5 text-slate-400 hover:text-red-600 transition-colors"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -543,17 +564,17 @@ export const SettingsPage: React.FC = () => {
       )}
 
       {tab === 'audit' && role === 'admin' && (
-        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-slate-200">
+        <div className="overflow-hidden">
+          <div className="pb-3 border-b border-slate-200">
             <h2 className="text-base font-semibold text-slate-900">Security &amp; Operations Audit Trail</h2>
           </div>
           {loadingLogs ? (
-            <div className="p-10 text-center text-sm text-slate-500">Loading audit logs...</div>
+            <div className="py-10 text-center text-sm text-slate-500">Loading audit logs...</div>
           ) : auditLogs.length === 0 ? (
-            <div className="p-10 text-center text-sm text-slate-500">No audit entries yet.</div>
+            <div className="py-10 text-center text-sm text-slate-500">No audit entries yet.</div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-sm text-left">
+              <table className="w-full text-sm text-left bg-white">
                 <thead className="bg-slate-50 text-xs text-slate-500 border-b border-slate-200">
                   <tr>
                     <th className="px-4 py-2.5 font-medium">Action</th>
@@ -565,12 +586,12 @@ export const SettingsPage: React.FC = () => {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {auditLogs.map((log) => (
-                    <tr key={log.id}>
+                    <tr key={log.id} className="hover:bg-slate-50">
                       <td className="px-4 py-2.5 font-mono-tabular text-xs font-semibold text-slate-900">
                         {log.action}
                       </td>
                       <td className="px-4 py-2.5 text-slate-700">{log.actorEmail}</td>
-                      <td className="px-4 py-2.5 uppercase text-xs text-slate-500">{log.actorRole}</td>
+                      <td className="px-4 py-2.5 capitalize text-xs text-slate-500">{log.actorRole}</td>
                       <td className="px-4 py-2.5 font-mono-tabular text-xs text-slate-500">
                         {log.entityType}
                       </td>
@@ -585,12 +606,9 @@ export const SettingsPage: React.FC = () => {
       )}
 
       {tab === 'backup' && role === 'admin' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-            <div className="flex items-center gap-2 text-slate-900">
-              <Database className="w-5 h-5 text-blue-600" />
-              <h2 className="text-base font-semibold">Export Database Backup</h2>
-            </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 border-y border-slate-200 divide-y md:divide-y-0 md:divide-x divide-slate-200">
+          <div className="py-6 md:pr-8 space-y-4">
+            <h2 className="text-base font-semibold text-slate-900">Export Database Backup</h2>
             <p className="text-sm text-slate-600">
               Download a complete JSON snapshot of JP Traders business config, products, customers, suppliers, invoices, purchases, returns, credit/debit notes, and stock movements.
             </p>
@@ -598,18 +616,15 @@ export const SettingsPage: React.FC = () => {
               type="button"
               disabled={saving}
               onClick={handleExportBackup}
-              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700"
+              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 transition-colors disabled:opacity-50"
             >
               <Download className="w-4 h-4" />
               Download Full Backup (.json)
             </button>
           </div>
 
-          <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-            <div className="flex items-center gap-2 text-slate-900">
-              <Upload className="w-5 h-5 text-emerald-600" />
-              <h2 className="text-base font-semibold">Restore from Backup</h2>
-            </div>
+          <div className="py-6 md:pl-8 space-y-4">
+            <h2 className="text-base font-semibold text-slate-900">Restore from Backup</h2>
             <p className="text-sm text-slate-600">
               Restore business configuration, categories, products, customers, and suppliers from a verified JP Traders JSON backup archive.
             </p>
@@ -624,7 +639,7 @@ export const SettingsPage: React.FC = () => {
               type="button"
               disabled={saving}
               onClick={() => restoreInputRef.current?.click()}
-              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-800 bg-slate-100 border border-slate-200 rounded-lg hover:bg-slate-200"
+              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-slate-800 bg-white border border-slate-200 rounded-md hover:bg-slate-50 transition-colors disabled:opacity-50"
             >
               <Upload className="w-4 h-4" />
               Select Backup File &amp; Restore

@@ -1,17 +1,16 @@
 import React, { useMemo } from 'react';
 import {
+  Area,
+  AreaChart,
   Bar,
   BarChart,
   CartesianGrid,
   Legend,
-  Line,
-  LineChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
-import { ArrowUpRight, AlertTriangle, Package, TrendingUp } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { formatINR, round2, todayIsoDate } from '../utils/gst';
 
@@ -64,7 +63,6 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
     };
   }, [products, sales, purchases, customers, suppliers, today, currentMonth]);
 
-  // Daily Sales & Purchases for last 14 days
   const dailySeries = useMemo(() => {
     const days: { date: string; label: string; sales: number; purchases: number }[] = [];
     const now = new Date();
@@ -89,7 +87,6 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
     return days;
   }, [sales, purchases]);
 
-  // Monthly Sales Revenue (last 6 months)
   const monthlySeries = useMemo(() => {
     const months: { month: string; label: string; revenue: number; gst: number }[] = [];
     const now = new Date();
@@ -110,7 +107,6 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
     return months;
   }, [sales]);
 
-  // Stock Movement summary by type
   const stockMovementChart = useMemo(() => {
     const map = new Map<string, { type: string; inward: number; outward: number }>();
     const labels: Record<string, string> = {
@@ -125,7 +121,12 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
       map.set(key, { type: label, inward: 0, outward: 0 });
     }
     for (const m of stockMovements) {
-      const key = m.movementType === 'sale_cancel' ? 'sales_return' : m.movementType === 'verification' ? 'adjustment' : m.movementType;
+      const key =
+        m.movementType === 'sale_cancel'
+          ? 'sales_return'
+          : m.movementType === 'verification'
+          ? 'adjustment'
+          : m.movementType;
       const bucket = map.get(key);
       if (!bucket) continue;
       if (m.quantityDelta >= 0) {
@@ -148,172 +149,205 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
   );
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Business Overview</h1>
-          <p className="text-sm text-slate-500">
-            Real-time GST billing, inventory, and cashflow telemetry for JP Traders
+    <div className="space-y-8 bg-white border border-slate-200 p-6 lg:p-8">
+      <div className="flex flex-wrap items-end justify-between gap-4 pb-6 border-b border-slate-200">
+        <div className="space-y-1 border-l-4 border-l-blue-600 pl-4">
+          <h1 className="text-2xl font-semibold text-slate-900 tracking-tight">Business Overview</h1>
+          <p className="text-sm text-slate-600">
+            Sales, purchases, stock levels, and receivables for JP Traders
           </p>
         </div>
         <div className="flex items-center gap-3">
           <button
             type="button"
-            onClick={() => onNavigate('sales')}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 transition-colors whitespace-nowrap"
+            onClick={() => onNavigate('purchases')}
+            className="px-4 py-2 text-sm font-medium text-teal-800 bg-teal-50 border border-teal-200 rounded-md hover:bg-teal-100 transition-colors whitespace-nowrap"
           >
-            New GST Sale
-            <ArrowUpRight className="w-4 h-4" />
+            Record Purchase
           </button>
           <button
             type="button"
-            onClick={() => onNavigate('purchases')}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap"
+            onClick={() => onNavigate('sales')}
+            className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 transition-colors whitespace-nowrap"
           >
-            Record Purchase
+            New GST Sale
           </button>
         </div>
       </div>
 
-      {/* Primary KPI Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-1">
-          <p className="text-xs font-medium text-slate-500">Today&apos;s Sales</p>
-          <p className="text-2xl font-bold text-slate-900 font-mono-tabular">
+      {/* Color-Coded Top-Border Metrics Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 border-b border-slate-200 pb-6 gap-y-4 sm:gap-y-0 sm:divide-x divide-slate-200">
+        <div className="pt-3 sm:pt-3 sm:pr-6 space-y-1 border-t-2 border-t-blue-600">
+          <p className="text-xs font-medium text-blue-700">Today&apos;s Sales</p>
+          <p className="text-2xl font-semibold text-slate-900 font-mono-tabular">
             {formatINR(metrics.todaysSales)}
           </p>
-          <p className="text-xs text-emerald-700">
-            Monthly Revenue: <span className="font-mono-tabular font-medium">{formatINR(metrics.monthlyRevenue)}</span>
+          <p className="text-xs text-slate-500">
+            Monthly revenue:{' '}
+            <span className="font-mono-tabular font-semibold text-blue-700">{formatINR(metrics.monthlyRevenue)}</span>
           </p>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-1">
-          <p className="text-xs font-medium text-slate-500">Today&apos;s Purchases</p>
-          <p className="text-2xl font-bold text-slate-900 font-mono-tabular">
+        <div className="pt-3 sm:pt-3 sm:px-6 space-y-1 border-t-2 border-t-teal-600">
+          <p className="text-xs font-medium text-teal-700">Today&apos;s Purchases</p>
+          <p className="text-2xl font-semibold text-slate-900 font-mono-tabular">
             {formatINR(metrics.todaysPurchases)}
           </p>
           <p className="text-xs text-slate-500">
-            Supplier Payable: <span className="font-mono-tabular font-medium text-slate-700">{formatINR(metrics.supplierPayable)}</span>
+            Supplier payable:{' '}
+            <span className="font-mono-tabular font-semibold text-teal-700">{formatINR(metrics.supplierPayable)}</span>
           </p>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-1">
-          <p className="text-xs font-medium text-slate-500">Total Products &amp; Stock</p>
-          <p className="text-2xl font-bold text-slate-900 font-mono-tabular">
-            {metrics.totalProducts} <span className="text-sm font-normal text-slate-500">SKUs</span>
+        <div className="pt-3 sm:pt-3 sm:px-6 space-y-1 border-t-2 border-t-green-600">
+          <p className="text-xs font-medium text-green-700">Active Products</p>
+          <p className="text-2xl font-semibold text-slate-900 font-mono-tabular">
+            {metrics.totalProducts}
           </p>
           <p className="text-xs text-slate-500">
-            Available Units: <span className="font-mono-tabular font-medium text-slate-700">{metrics.totalAvailableStock}</span>
+            Available units:{' '}
+            <span className="font-mono-tabular font-semibold text-green-700">{metrics.totalAvailableStock}</span>
           </p>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-1">
-          <p className="text-xs font-medium text-slate-500">Pending Receivables &amp; Alerts</p>
-          <p className="text-2xl font-bold text-slate-900 font-mono-tabular">
+        <div className="pt-3 sm:pt-3 sm:pl-6 space-y-1 border-t-2 border-t-orange-600">
+          <p className="text-xs font-medium text-orange-700">Pending Receivables</p>
+          <p className="text-2xl font-semibold text-slate-900 font-mono-tabular">
             {formatINR(metrics.pendingPayments)}
           </p>
-          <p className="text-xs">
-            <span className={metrics.lowStockCount > 0 ? 'text-amber-700 font-medium' : 'text-slate-500'}>
-              {metrics.lowStockCount} Low Stock
+          <p className="text-xs text-slate-500">
+            <span className={metrics.lowStockCount > 0 ? 'text-orange-600 font-semibold' : ''}>
+              {metrics.lowStockCount} low stock
             </span>
             {' · '}
-            <span className={metrics.outOfStockCount > 0 ? 'text-red-600 font-medium' : 'text-slate-500'}>
-              {metrics.outOfStockCount} Out of Stock
+            <span className={metrics.outOfStockCount > 0 ? 'text-red-600 font-semibold' : ''}>
+              {metrics.outOfStockCount} out of stock
             </span>
           </p>
         </div>
       </div>
 
       {/* Charts Row */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-base font-semibold text-slate-900">Daily Sales vs Purchases (14 Days)</h2>
-              <p className="text-xs text-slate-500">Day-wise invoiced sales and purchase bills</p>
-            </div>
-            <TrendingUp className="w-4 h-4 text-blue-600" />
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-10">
+        <section className="space-y-4">
+          <div className="border-l-2 border-l-blue-600 pl-3">
+            <h2 className="text-sm font-semibold text-slate-900">Daily Sales vs Purchases (14 Days)</h2>
+            <p className="text-xs text-slate-500">Invoiced sales and purchase bills</p>
           </div>
           <div className="h-64 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={dailySeries}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#64748b' }} />
-                <YAxis tick={{ fontSize: 11, fill: '#64748b' }} />
-                <Tooltip formatter={(val) => formatINR(Number(val) || 0)} />
-                <Legend wrapperStyle={{ fontSize: 12 }} />
-                <Line type="monotone" dataKey="sales" name="Sales (₹)" stroke="#2563eb" strokeWidth={2} dot={{ r: 3 }} />
-                <Line type="monotone" dataKey="purchases" name="Purchases (₹)" stroke="#16a34a" strokeWidth={2} dot={{ r: 3 }} />
-              </LineChart>
+              <AreaChart data={dailySeries}>
+                <CartesianGrid vertical={false} stroke="#e2e8f0" />
+                <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#64748b' }} axisLine={{ stroke: '#e2e8f0' }} tickLine={false} />
+                <YAxis tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
+                <Tooltip
+                  formatter={(val) => formatINR(Number(val) || 0)}
+                  contentStyle={{ border: '1px solid #e2e8f0', borderRadius: 6, boxShadow: 'none', fontSize: 12, color: '#0f172a' }}
+                />
+                <Legend wrapperStyle={{ fontSize: 12, color: '#475569' }} />
+                <Area
+                  type="monotone"
+                  dataKey="sales"
+                  name="Sales (₹)"
+                  stroke="#2563eb"
+                  fill="#dbeafe"
+                  fillOpacity={0.55}
+                  strokeWidth={2}
+                  dot={false}
+                  activeDot={{ r: 3, fill: '#2563eb' }}
+                />
+                <Area
+                  type="monotone"
+                  dataKey="purchases"
+                  name="Purchases (₹)"
+                  stroke="#0d9488"
+                  fill="#ccfbf1"
+                  fillOpacity={0.45}
+                  strokeWidth={2}
+                  dot={false}
+                  activeDot={{ r: 3, fill: '#0d9488' }}
+                />
+              </AreaChart>
             </ResponsiveContainer>
           </div>
-        </div>
+        </section>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-base font-semibold text-slate-900">Monthly Revenue &amp; Output GST</h2>
-              <p className="text-xs text-slate-500">Last 6 months sales revenue vs tax collected</p>
-            </div>
-            <Package className="w-4 h-4 text-slate-500" />
+        <section className="space-y-4">
+          <div className="border-l-2 border-l-teal-600 pl-3">
+            <h2 className="text-sm font-semibold text-slate-900">Monthly Revenue &amp; Output GST</h2>
+            <p className="text-xs text-slate-500">Last 6 months sales revenue vs tax collected</p>
           </div>
           <div className="h-64 w-full">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={monthlySeries}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#64748b' }} />
-                <YAxis tick={{ fontSize: 11, fill: '#64748b' }} />
-                <Tooltip formatter={(val) => formatINR(Number(val) || 0)} />
-                <Legend wrapperStyle={{ fontSize: 12 }} />
-                <Bar dataKey="revenue" name="Revenue (₹)" fill="#1d4ed8" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="gst" name="GST Tax (₹)" fill="#0f172a" radius={[4, 4, 0, 0]} />
+                <CartesianGrid vertical={false} stroke="#e2e8f0" />
+                <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#64748b' }} axisLine={{ stroke: '#e2e8f0' }} tickLine={false} />
+                <YAxis tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
+                <Tooltip
+                  formatter={(val) => formatINR(Number(val) || 0)}
+                  contentStyle={{ border: '1px solid #e2e8f0', borderRadius: 6, boxShadow: 'none', fontSize: 12, color: '#0f172a' }}
+                />
+                <Legend wrapperStyle={{ fontSize: 12, color: '#475569' }} />
+                <Bar dataKey="revenue" name="Revenue (₹)" fill="#2563eb" radius={[2, 2, 0, 0]} />
+                <Bar dataKey="gst" name="GST Tax (₹)" fill="#14b8a6" radius={[2, 2, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
-        </div>
+        </section>
       </div>
 
-      {/* Stock Movement Chart + Low Stock Alerts */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-          <div>
-            <h2 className="text-base font-semibold text-slate-900">Stock Movement Summary</h2>
-            <p className="text-xs text-slate-500">Cumulative units inward vs outward across ledger transactions</p>
+      {/* Stock Movement & Alerts */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-10 pt-6 border-t border-slate-200">
+        <section className="lg:col-span-2 space-y-4">
+          <div className="border-l-2 border-l-green-600 pl-3">
+            <h2 className="text-sm font-semibold text-slate-900">Stock Movement Summary</h2>
+            <p className="text-xs text-slate-500">Cumulative units inward vs outward across transactions</p>
           </div>
           <div className="h-56 w-full">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={stockMovementChart}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                <XAxis dataKey="type" tick={{ fontSize: 11, fill: '#64748b' }} />
-                <YAxis tick={{ fontSize: 11, fill: '#64748b' }} />
-                <Tooltip />
-                <Legend wrapperStyle={{ fontSize: 12 }} />
-                <Bar dataKey="inward" name="Stock In (+)" fill="#16a34a" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="outward" name="Stock Out (-)" fill="#dc2626" radius={[4, 4, 0, 0]} />
+                <CartesianGrid vertical={false} stroke="#e2e8f0" />
+                <XAxis dataKey="type" tick={{ fontSize: 11, fill: '#64748b' }} axisLine={{ stroke: '#e2e8f0' }} tickLine={false} />
+                <YAxis tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
+                <Tooltip
+                  contentStyle={{ border: '1px solid #e2e8f0', borderRadius: 6, boxShadow: 'none', fontSize: 12, color: '#0f172a' }}
+                />
+                <Legend wrapperStyle={{ fontSize: 12, color: '#475569' }} />
+                <Bar dataKey="inward" name="Stock In (+)" fill="#16a34a" radius={[2, 2, 0, 0]} />
+                <Bar dataKey="outward" name="Stock Out (-)" fill="#dc2626" radius={[2, 2, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
-        </div>
+        </section>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+        <section className="space-y-4">
           <div className="flex items-center justify-between">
-            <h2 className="text-base font-semibold text-slate-900">Stock Alerts</h2>
+            <h2 className="text-sm font-semibold text-slate-900 border-l-2 border-l-orange-600 pl-3">
+              Stock Alerts
+            </h2>
             <button
               type="button"
               onClick={() => onNavigate('inventory')}
-              className="text-xs font-medium text-blue-600 hover:underline"
+              className="text-xs font-medium text-blue-600 hover:text-blue-700 hover:underline underline-offset-4"
             >
               View Inventory
             </button>
           </div>
           {metrics.lowAndOutList.length === 0 ? (
-            <div className="py-10 text-center text-sm text-slate-500">
+            <div className="py-10 text-sm text-green-700 bg-green-50/60 px-4 border-t border-green-200">
               All active products are above minimum stock levels.
             </div>
           ) : (
-            <div className="divide-y divide-slate-100">
+            <div className="divide-y divide-slate-200 border-t border-slate-200">
               {metrics.lowAndOutList.map((p) => (
-                <div key={p.id} className="py-2.5 flex items-center justify-between gap-2 text-sm">
+                <div
+                  key={p.id}
+                  className={`py-3 pl-3 pr-2 flex items-center justify-between gap-2 text-sm border-l-2 transition-colors ${
+                    p.currentStock <= 0
+                      ? 'border-l-red-600 hover:bg-red-50/40'
+                      : 'border-l-orange-500 hover:bg-orange-50/40'
+                  }`}
+                >
                   <div className="min-w-0">
                     <p className="font-medium text-slate-900 truncate">{p.name}</p>
                     <p className="text-xs text-slate-500">
@@ -323,68 +357,70 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
                   <div className="text-right shrink-0">
                     <p
                       className={`font-mono-tabular font-semibold ${
-                        p.currentStock <= 0 ? 'text-red-600' : 'text-amber-700'
+                        p.currentStock <= 0 ? 'text-red-600' : 'text-orange-600'
                       }`}
                     >
                       {p.currentStock} {p.unit}
                     </p>
                     <p className="text-xs text-slate-500">
-                      {p.currentStock <= 0 ? 'Out of Stock' : 'Low Stock'}
+                      {p.currentStock <= 0 ? 'Out of stock' : 'Low stock'}
                     </p>
                   </div>
                 </div>
               ))}
             </div>
           )}
-        </div>
+        </section>
       </div>
 
       {/* Recent Sales & Purchases */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-            <h2 className="text-base font-semibold text-slate-900">Recent Sales Invoices</h2>
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-10 pt-6 border-t border-slate-200">
+        <section className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-slate-900 border-l-2 border-l-blue-600 pl-3">
+              Recent Sales Invoices
+            </h2>
             <button
               type="button"
               onClick={() => onNavigate('gst-billing')}
-              className="text-xs font-medium text-blue-600 hover:underline"
+              className="text-xs font-medium text-blue-600 hover:text-blue-700 hover:underline underline-offset-4"
             >
               All Invoices
             </button>
           </div>
           {recentSales.length === 0 ? (
-            <div className="p-8 text-center text-sm text-slate-500">
+            <div className="py-8 text-sm text-slate-500 border-t border-slate-200">
               No sales invoices recorded yet.
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto border-t border-slate-200">
               <table className="w-full text-sm text-left">
-                <thead className="bg-slate-50 text-xs text-slate-500 border-b border-slate-200">
+                <thead className="text-xs text-slate-600 bg-slate-50 border-b border-slate-200">
                   <tr>
-                    <th className="px-4 py-2.5 font-medium">Invoice No</th>
-                    <th className="px-4 py-2.5 font-medium">Customer</th>
-                    <th className="px-4 py-2.5 font-medium">Date</th>
-                    <th className="px-4 py-2.5 font-medium text-right">Amount</th>
-                    <th className="px-4 py-2.5 font-medium text-right">Status</th>
+                    <th className="py-2.5 px-3 font-medium">Invoice No</th>
+                    <th className="py-2.5 px-3 font-medium">Customer</th>
+                    <th className="py-2.5 px-3 font-medium">Date</th>
+                    <th className="py-2.5 px-3 font-medium text-right">Amount</th>
+                    <th className="py-2.5 px-3 font-medium text-right">Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {recentSales.map((s) => (
-                    <tr key={s.id} className="hover:bg-slate-50">
-                      <td className="px-4 py-2.5 font-mono-tabular font-medium text-slate-900">{s.invoiceNumber}</td>
-                      <td className="px-4 py-2.5 text-slate-700 truncate max-w-[140px]">{s.customerName}</td>
-                      <td className="px-4 py-2.5 text-slate-500 font-mono-tabular">{s.invoiceDate}</td>
-                      <td className="px-4 py-2.5 text-right font-mono-tabular font-medium text-slate-900">
+                    <tr key={s.id} className="hover:bg-blue-50/40 transition-colors">
+                      <td className="py-2.5 px-3 font-mono-tabular font-medium text-blue-700">{s.invoiceNumber}</td>
+                      <td className="py-2.5 px-3 text-slate-700 truncate max-w-[140px]">{s.customerName}</td>
+                      <td className="py-2.5 px-3 text-slate-500 font-mono-tabular">{s.invoiceDate}</td>
+                      <td className="py-2.5 px-3 text-right font-mono-tabular font-semibold text-slate-900">
                         {formatINR(s.grandTotal)}
                       </td>
-                      <td className="px-4 py-2.5 text-right">
+                      <td className="py-2.5 px-3 text-right">
                         <span
-                          className={`text-xs font-medium ${
+                          className={`text-xs font-semibold ${
                             s.status === 'cancelled'
                               ? 'text-red-600'
                               : s.paymentStatus === 'paid'
-                              ? 'text-emerald-700'
-                              : 'text-amber-700'
+                              ? 'text-green-600'
+                              : 'text-orange-600'
                           }`}
                         >
                           {s.status === 'cancelled' ? 'Cancelled' : s.paymentStatus === 'paid' ? 'Paid' : 'Pending'}
@@ -396,48 +432,50 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
               </table>
             </div>
           )}
-        </div>
+        </section>
 
-        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-            <h2 className="text-base font-semibold text-slate-900">Recent Purchases</h2>
+        <section className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-slate-900 border-l-2 border-l-teal-600 pl-3">
+              Recent Purchases
+            </h2>
             <button
               type="button"
               onClick={() => onNavigate('purchases')}
-              className="text-xs font-medium text-blue-600 hover:underline"
+              className="text-xs font-medium text-blue-600 hover:text-blue-700 hover:underline underline-offset-4"
             >
               All Purchases
             </button>
           </div>
           {recentPurchases.length === 0 ? (
-            <div className="p-8 text-center text-sm text-slate-500">
+            <div className="py-8 text-sm text-slate-500 border-t border-slate-200">
               No purchase bills recorded yet.
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto border-t border-slate-200">
               <table className="w-full text-sm text-left">
-                <thead className="bg-slate-50 text-xs text-slate-500 border-b border-slate-200">
+                <thead className="text-xs text-slate-600 bg-slate-50 border-b border-slate-200">
                   <tr>
-                    <th className="px-4 py-2.5 font-medium">Purchase No</th>
-                    <th className="px-4 py-2.5 font-medium">Supplier</th>
-                    <th className="px-4 py-2.5 font-medium">Date</th>
-                    <th className="px-4 py-2.5 font-medium text-right">Total</th>
-                    <th className="px-4 py-2.5 font-medium text-right">Payment</th>
+                    <th className="py-2.5 px-3 font-medium">Purchase No</th>
+                    <th className="py-2.5 px-3 font-medium">Supplier</th>
+                    <th className="py-2.5 px-3 font-medium">Date</th>
+                    <th className="py-2.5 px-3 font-medium text-right">Total</th>
+                    <th className="py-2.5 px-3 font-medium text-right">Payment</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {recentPurchases.map((p) => (
-                    <tr key={p.id} className="hover:bg-slate-50">
-                      <td className="px-4 py-2.5 font-mono-tabular font-medium text-slate-900">{p.purchaseNumber}</td>
-                      <td className="px-4 py-2.5 text-slate-700 truncate max-w-[140px]">{p.supplierName}</td>
-                      <td className="px-4 py-2.5 text-slate-500 font-mono-tabular">{p.purchaseDate}</td>
-                      <td className="px-4 py-2.5 text-right font-mono-tabular font-medium text-slate-900">
+                    <tr key={p.id} className="hover:bg-teal-50/40 transition-colors">
+                      <td className="py-2.5 px-3 font-mono-tabular font-medium text-teal-700">{p.purchaseNumber}</td>
+                      <td className="py-2.5 px-3 text-slate-700 truncate max-w-[140px]">{p.supplierName}</td>
+                      <td className="py-2.5 px-3 text-slate-500 font-mono-tabular">{p.purchaseDate}</td>
+                      <td className="py-2.5 px-3 text-right font-mono-tabular font-semibold text-slate-900">
                         {formatINR(p.grandTotal)}
                       </td>
-                      <td className="px-4 py-2.5 text-right">
+                      <td className="py-2.5 px-3 text-right">
                         <span
-                          className={`text-xs font-medium ${
-                            p.paymentStatus === 'paid' ? 'text-emerald-700' : 'text-amber-700'
+                          className={`text-xs font-semibold ${
+                            p.paymentStatus === 'paid' ? 'text-green-600' : 'text-orange-600'
                           }`}
                         >
                           {p.paymentStatus === 'paid' ? 'Paid' : p.paymentStatus === 'partial' ? 'Partial' : 'Unpaid'}
@@ -449,32 +487,29 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
               </table>
             </div>
           )}
-        </div>
+        </section>
       </div>
 
       {!products.length && (
-        <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <AlertTriangle className="w-5 h-5 text-blue-600 shrink-0" />
-            <div>
-              <p className="text-sm font-semibold text-slate-900">Get started with JP Traders</p>
-              <p className="text-xs text-slate-500">
-                Configure your GSTIN &amp; shop address in Settings, add your products or import via Excel/CSV, and start billing.
-              </p>
-            </div>
+        <div className="bg-blue-50/60 border border-blue-200 p-5 flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-0.5">
+            <p className="text-sm font-semibold text-slate-900">Get started with JP Traders</p>
+            <p className="text-xs text-slate-600">
+              Configure your GSTIN and shop address in Settings, then add your products or load the catalog.
+            </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={() => onNavigate('settings')}
-              className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200"
+              className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50"
             >
               Business Settings
             </button>
             <button
               type="button"
               onClick={() => onNavigate('products')}
-              className="px-3.5 py-2 text-xs font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700"
+              className="px-3.5 py-2 text-xs font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700"
             >
               Add Products
             </button>

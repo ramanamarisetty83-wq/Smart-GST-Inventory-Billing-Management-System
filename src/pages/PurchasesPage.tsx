@@ -10,22 +10,34 @@ import {
 import {
   GST_RATES,
   INDIAN_STATES,
+  type ProductVariantRecord,
   type PurchaseItemRecord,
   type PurchaseRecord,
   type SettlementMethod,
+  type VariantDisplayUnit,
 } from '../types/domain';
 import {
   calculateInvoiceTotals,
   calculateLineItemGst,
   determineSupplyType,
   formatINR,
+  round2,
   todayIsoDate,
   validateGstin,
 } from '../utils/gst';
+import {
+  convertGramsToKg,
+  convertWeightToGrams,
+  formatVariantRateLabel,
+  formatVariantStock,
+  resolveVariantQuantities,
+} from '../utils/variants';
 
 interface DraftLine {
   key: string;
   productId: string;
+  variantId?: string;
+  billingUnit?: VariantDisplayUnit;
   quantity: number;
   rate: number;
   discountPercent: number;
@@ -33,7 +45,7 @@ interface DraftLine {
 }
 
 export const PurchasesPage: React.FC = () => {
-  const { products, suppliers, purchases, business, actor, notify } = useApp();
+  const { products, productVariants, suppliers, purchases, business, actor, notify } = useApp();
 
   const [view, setView] = useState<'list' | 'new'>('list');
   const [search, setSearch] = useState('');
@@ -67,6 +79,20 @@ export const PurchasesPage: React.FC = () => {
   const [returnQtys, setReturnQtys] = useState<Record<string, number>>({});
   const [returnReason, setReturnReason] = useState('');
 
+  const variantsByProduct = useMemo(() => {
+    const map = new Map<string, ProductVariantRecord[]>();
+    for (const v of productVariants) {
+      if (!v.active) continue;
+      const list = map.get(v.productId) || [];
+      list.push(v);
+      map.set(v.productId, list);
+    }
+    map.forEach((list) =>
+      list.sort((a, b) => a.variantName.localeCompare(b.variantName, undefined, { numeric: true }))
+    );
+    return map;
+  }, [productVariants]);
+
   const selectedSupplier = useMemo(
     () => suppliers.find((s) => s.id === supplierId) || null,
     [suppliers, supplierId]
@@ -80,17 +106,31 @@ export const PurchasesPage: React.FC = () => {
   const computedLines = useMemo(() => {
     return lines.map((line) => {
       const prod = products.find((p) => p.id === line.productId);
+      const variant = line.variantId
+        ? productVariants.find((v) => v.id === line.variantId)
+        : undefined;
+      const billingUnit: VariantDisplayUnit =
+        line.billingUnit ||
+        (variant ? (variant.baseUnit === 'g' ? 'kg' : variant.displayUnit) : 'packet');
+      const resolved = variant
+        ? resolveVariantQuantities({
+            quantity: line.quantity,
+            billingUnit,
+            baseUnit: variant.baseUnit,
+            rateUnit: variant.rateUnit,
+          })
+        : { baseQty: round2(line.quantity), rateQty: round2(line.quantity) };
       const calc = calculateLineItemGst({
-        quantity: line.quantity,
+        quantity: resolved.rateQty,
         rate: line.rate,
         discountPercent: line.discountPercent,
         gstRate: line.gstRate,
         taxInclusive: false,
         supplyType,
       });
-      return { line, prod, calc };
+      return { line, prod, variant, billingUnit, resolved, calc };
     });
-  }, [lines, products, supplyType]);
+  }, [lines, products, productVariants, supplyType]);
 
   const totals = useMemo(
     () => calculateInvoiceTotals(computedLines.map((c) => c.calc)),
@@ -103,13 +143,17 @@ export const PurchasesPage: React.FC = () => {
       notify('error', 'Please add at least one active product first.');
       return;
     }
+    const pVars = variantsByProduct.get(firstProd.id) || [];
+    const firstVar = pVars[0];
     setLines((prev) => [
       ...prev,
       {
         key: `${Date.now()}_${Math.random()}`,
         productId: firstProd.id,
+        variantId: firstVar?.id,
+        billingUnit: firstVar ? (firstVar.baseUnit === 'g' ? 'kg' : firstVar.displayUnit) : undefined,
         quantity: 1,
-        rate: firstProd.purchasePrice,
+        rate: firstVar ? firstVar.purchasePrice : firstProd.purchasePrice,
         discountPercent: 0,
         gstRate: firstProd.gstRate,
       },
@@ -118,17 +162,59 @@ export const PurchasesPage: React.FC = () => {
 
   const handleProductChange = (key: string, productId: string) => {
     const prod = products.find((p) => p.id === productId);
+    const pVars = variantsByProduct.get(productId) || [];
+    const firstVar = pVars[0];
     setLines((prev) =>
       prev.map((l) =>
         l.key === key
           ? {
               ...l,
               productId,
-              rate: prod?.purchasePrice ?? l.rate,
+              variantId: firstVar?.id,
+              billingUnit: firstVar
+                ? firstVar.baseUnit === 'g'
+                  ? 'kg'
+                  : firstVar.displayUnit
+                : undefined,
+              rate: firstVar ? firstVar.purchasePrice : prod?.purchasePrice ?? l.rate,
               gstRate: prod?.gstRate ?? l.gstRate,
             }
           : l
       )
+    );
+  };
+
+  const handleVariantChange = (key: string, variantId: string) => {
+    const v = productVariants.find((x) => x.id === variantId);
+    if (!v) return;
+    setLines((prev) =>
+      prev.map((l) =>
+        l.key === key
+          ? {
+              ...l,
+              variantId: v.id,
+              billingUnit: v.baseUnit === 'g' ? 'kg' : v.displayUnit,
+              rate: v.purchasePrice,
+            }
+          : l
+      )
+    );
+  };
+
+  const handleUnitToggle = (key: string, nextUnit: 'g' | 'kg') => {
+    setLines((prev) =>
+      prev.map((l) => {
+        if (l.key !== key || l.billingUnit === nextUnit) return l;
+        const converted =
+          nextUnit === 'g'
+            ? convertWeightToGrams(l.quantity, 'kg')
+            : convertGramsToKg(l.quantity);
+        return {
+          ...l,
+          billingUnit: nextUnit,
+          quantity: converted > 0 ? converted : nextUnit === 'g' ? 100 : 1,
+        };
+      })
     );
   };
 
@@ -158,12 +244,14 @@ export const PurchasesPage: React.FC = () => {
           paidAmount: Number(paidAmount),
           paymentMethod,
           notes,
-          items: lines.map((l) => ({
-            productId: l.productId,
-            quantity: Number(l.quantity),
-            rate: Number(l.rate),
-            discountPercent: Number(l.discountPercent),
-            gstRate: Number(l.gstRate),
+          items: computedLines.map((c) => ({
+            productId: c.line.productId,
+            variantId: c.line.variantId,
+            billingUnit: c.line.variantId ? c.billingUnit : undefined,
+            quantity: Number(c.line.quantity),
+            rate: Number(c.line.rate),
+            discountPercent: Number(c.line.discountPercent),
+            gstRate: Number(c.line.gstRate),
           })),
         },
         actor
@@ -211,6 +299,8 @@ export const PurchasesPage: React.FC = () => {
     }
   };
 
+  const getReturnRowKey = (it: PurchaseItemRecord) => it.id || it.variantId || it.productId;
+
   const openPurchaseDetails = async (p: PurchaseRecord, startReturn = false) => {
     setSelectedPurchase(p);
     setReturnMode(startReturn);
@@ -220,7 +310,7 @@ export const PurchasesPage: React.FC = () => {
       setSelectedItems(items);
       const init: Record<string, number> = {};
       items.forEach((it) => {
-        init[it.productId] = 0;
+        init[getReturnRowKey(it)] = 0;
       });
       setReturnQtys(init);
     } catch (err) {
@@ -232,13 +322,24 @@ export const PurchasesPage: React.FC = () => {
     e.preventDefault();
     if (!actor || !selectedPurchase) return;
     const returnItems = selectedItems
-      .map((it) => ({
-        productId: it.productId,
-        productName: it.productName,
-        quantity: Number(returnQtys[it.productId] || 0),
-        rate: it.rate,
-        gstRate: it.gstRate,
-      }))
+      .map((it) => {
+        const key = getReturnRowKey(it);
+        const qty = Number(returnQtys[key] || 0);
+        const baseQty =
+          it.variantId && it.baseQty && it.quantity > 0
+            ? round2((qty / it.quantity) * it.baseQty)
+            : undefined;
+        return {
+          productId: it.productId,
+          productName: it.productName,
+          variantId: it.variantId,
+          variantName: it.variantName,
+          baseQty,
+          quantity: qty,
+          rate: it.rate,
+          gstRate: it.gstRate,
+        };
+      })
       .filter((it) => it.quantity > 0);
 
     if (returnItems.length === 0) {
@@ -280,12 +381,12 @@ export const PurchasesPage: React.FC = () => {
   }, [purchases, search]);
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Purchase Management</h1>
+    <div className="space-y-8">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="space-y-1">
+          <h1 className="text-2xl font-semibold text-slate-900 tracking-tight">Purchase Management</h1>
           <p className="text-sm text-slate-500">
-            Record supplier purchases, track Input GST, manage payables, and issue purchase returns
+            Record supplier purchases by product or variant, track Input GST, manage payables, and issue purchase returns
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -293,7 +394,7 @@ export const PurchasesPage: React.FC = () => {
             <button
               type="button"
               onClick={() => setView('list')}
-              className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50"
+              className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
             >
               Back to Purchases
             </button>
@@ -304,7 +405,7 @@ export const PurchasesPage: React.FC = () => {
                 setView('new');
                 if (lines.length === 0 && products.length > 0) addEmptyLine();
               }}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700"
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700"
             >
               <Plus className="w-4 h-4" />
               Record Purchase
@@ -314,15 +415,15 @@ export const PurchasesPage: React.FC = () => {
       </div>
 
       {view === 'new' ? (
-        <form onSubmit={handleSavePurchase} className="space-y-6">
-          <div className="bg-white border border-slate-200 rounded-xl p-5 grid grid-cols-1 md:grid-cols-4 gap-4">
+        <form onSubmit={handleSavePurchase} className="space-y-8">
+          <div className="border-y border-slate-200 py-5 grid grid-cols-1 md:grid-cols-4 gap-4">
             <div className="md:col-span-2">
               <div className="flex items-center justify-between mb-1">
                 <label className="text-xs font-medium text-slate-700">Supplier *</label>
                 <button
                   type="button"
                   onClick={() => setShowSupModal(true)}
-                  className="text-xs font-medium text-blue-600 hover:underline"
+                  className="text-xs font-medium text-slate-700 underline underline-offset-4 hover:text-slate-900"
                 >
                   + Quick Add Supplier
                 </button>
@@ -344,7 +445,9 @@ export const PurchasesPage: React.FC = () => {
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Supplier Invoice No *</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Supplier Invoice No *
+              </label>
               <input
                 type="text"
                 required
@@ -355,7 +458,9 @@ export const PurchasesPage: React.FC = () => {
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Purchase Date *</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Purchase Date *
+              </label>
               <input
                 type="date"
                 required
@@ -377,27 +482,27 @@ export const PurchasesPage: React.FC = () => {
           </div>
 
           {/* Line Items */}
-          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between">
+          <div>
+            <div className="pb-3 flex items-center justify-between">
               <h2 className="text-sm font-semibold text-slate-900">Purchase Line Items</h2>
               <button
                 type="button"
                 onClick={addEmptyLine}
-                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 rounded-lg hover:bg-blue-100"
+                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Add Product Row
               </button>
             </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm text-left">
-                <thead className="bg-slate-50 text-xs text-slate-500 border-b border-slate-200">
+            <div className="overflow-x-auto border-t border-slate-200">
+              <table className="w-full text-sm text-left bg-white">
+                <thead className="text-xs text-slate-500 border-b border-slate-200">
                   <tr>
-                    <th className="px-3 py-2.5 font-medium">Product</th>
-                    <th className="px-3 py-2.5 font-medium w-24">Qty</th>
+                    <th className="px-3 py-2.5 font-medium">Product &amp; Variant</th>
+                    <th className="px-3 py-2.5 font-medium w-36">Qty / Unit</th>
                     <th className="px-3 py-2.5 font-medium w-28">Cost Rate (₹)</th>
-                    <th className="px-3 py-2.5 font-medium w-24">Disc %</th>
-                    <th className="px-3 py-2.5 font-medium w-24">GST %</th>
+                    <th className="px-3 py-2.5 font-medium w-20">Disc %</th>
+                    <th className="px-3 py-2.5 font-medium w-20">GST %</th>
                     <th className="px-3 py-2.5 font-medium text-right">Taxable</th>
                     <th className="px-3 py-2.5 font-medium text-right">Input GST</th>
                     <th className="px-3 py-2.5 font-medium text-right">Line Total</th>
@@ -405,125 +510,191 @@ export const PurchasesPage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {computedLines.map(({ line, calc }) => (
-                    <tr key={line.key}>
-                      <td className="px-3 py-2">
-                        <select
-                          value={line.productId}
-                          onChange={(e) => handleProductChange(line.key, e.target.value)}
-                          className="w-full min-w-[200px] px-2.5 py-1.5 text-sm border border-slate-200 rounded bg-white"
-                        >
-                          {products
-                            .filter((p) => p.active)
-                            .map((p) => (
-                              <option key={p.id} value={p.id}>
-                                {p.name} ({p.productCode}) · Stock: {p.currentStock} {p.unit}
+                  {computedLines.map(({ line, prod, variant, billingUnit, resolved, calc }) => {
+                    const pVars = prod ? variantsByProduct.get(prod.id) || [] : [];
+                    return (
+                      <tr key={line.key}>
+                        <td className="px-3 py-2 space-y-1">
+                          <select
+                            value={line.productId}
+                            onChange={(e) => handleProductChange(line.key, e.target.value)}
+                            className="w-full min-w-[200px] px-2.5 py-1.5 text-sm border border-slate-200 rounded bg-white"
+                          >
+                            {products
+                              .filter((p) => p.active)
+                              .map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.name} ({p.productCode})
+                                </option>
+                              ))}
+                          </select>
+                          {pVars.length > 0 && (
+                            <select
+                              value={line.variantId || ''}
+                              onChange={(e) => handleVariantChange(line.key, e.target.value)}
+                              className="w-full px-2 py-1 text-xs border border-slate-200 rounded bg-slate-50 text-slate-700"
+                            >
+                              {pVars.map((v) => (
+                                <option key={v.id} value={v.id}>
+                                  {v.variantName} ({v.sku}) · Stock:{' '}
+                                  {formatVariantStock(v.currentStock, v.baseUnit, v.variantType)}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                          {!variant && prod && (
+                            <div className="text-[11px] text-slate-400 font-mono-tabular">
+                              Current stock: {prod.currentStock} {prod.unit}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-3 py-2">
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0.01"
+                              value={line.quantity}
+                              onChange={(e) =>
+                                setLines((prev) =>
+                                  prev.map((l) =>
+                                    l.key === line.key ? { ...l, quantity: Number(e.target.value) } : l
+                                  )
+                                )
+                              }
+                              className="w-20 px-2 py-1.5 text-sm border border-slate-200 rounded font-mono-tabular"
+                            />
+                            {variant?.baseUnit === 'g' ? (
+                              <div className="inline-flex border border-slate-200 rounded overflow-hidden text-[11px]">
+                                <button
+                                  type="button"
+                                  onClick={() => handleUnitToggle(line.key, 'g')}
+                                  className={`px-1.5 py-1 font-medium ${
+                                    billingUnit === 'g'
+                                      ? 'bg-blue-600 text-white'
+                                      : 'bg-white text-slate-600'
+                                  }`}
+                                >
+                                  g
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleUnitToggle(line.key, 'kg')}
+                                  className={`px-1.5 py-1 font-medium ${
+                                    billingUnit === 'kg'
+                                      ? 'bg-blue-600 text-white'
+                                      : 'bg-white text-slate-600'
+                                  }`}
+                                >
+                                  kg
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-[11px] text-slate-500 font-mono-tabular">
+                                {variant ? 'pkt' : prod?.unit}
+                              </span>
+                            )}
+                          </div>
+                          {variant?.baseUnit === 'g' && (
+                            <div className="text-[10px] text-slate-400 font-mono-tabular mt-0.5">
+                              +{resolved.baseQty} g stock
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-3 py-2">
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            value={line.rate}
+                            onChange={(e) =>
+                              setLines((prev) =>
+                                prev.map((l) =>
+                                  l.key === line.key ? { ...l, rate: Number(e.target.value) } : l
+                                )
+                              )
+                            }
+                            className="w-full px-2 py-1.5 text-sm border border-slate-200 rounded font-mono-tabular"
+                          />
+                          {variant && (
+                            <div className="text-[10px] text-slate-400 font-mono-tabular mt-0.5">
+                              {formatVariantRateLabel(variant.rateUnit)}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-3 py-2">
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            max="100"
+                            value={line.discountPercent}
+                            onChange={(e) =>
+                              setLines((prev) =>
+                                prev.map((l) =>
+                                  l.key === line.key
+                                    ? { ...l, discountPercent: Number(e.target.value) }
+                                    : l
+                                )
+                              )
+                            }
+                            className="w-full px-2 py-1.5 text-sm border border-slate-200 rounded font-mono-tabular"
+                          />
+                        </td>
+                        <td className="px-3 py-2">
+                          <select
+                            value={line.gstRate}
+                            onChange={(e) =>
+                              setLines((prev) =>
+                                prev.map((l) =>
+                                  l.key === line.key ? { ...l, gstRate: Number(e.target.value) } : l
+                                )
+                              )
+                            }
+                            className="w-full px-1.5 py-1.5 text-sm border border-slate-200 rounded bg-white font-mono-tabular"
+                          >
+                            {GST_RATES.map((r) => (
+                              <option key={r} value={r}>
+                                {r}%
                               </option>
                             ))}
-                        </select>
-                      </td>
-                      <td className="px-3 py-2">
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0.01"
-                          value={line.quantity}
-                          onChange={(e) =>
-                            setLines((prev) =>
-                              prev.map((l) =>
-                                l.key === line.key ? { ...l, quantity: Number(e.target.value) } : l
-                              )
-                            )
-                          }
-                          className="w-full px-2 py-1.5 text-sm border border-slate-200 rounded font-mono-tabular"
-                        />
-                      </td>
-                      <td className="px-3 py-2">
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          value={line.rate}
-                          onChange={(e) =>
-                            setLines((prev) =>
-                              prev.map((l) =>
-                                l.key === line.key ? { ...l, rate: Number(e.target.value) } : l
-                              )
-                            )
-                          }
-                          className="w-full px-2 py-1.5 text-sm border border-slate-200 rounded font-mono-tabular"
-                        />
-                      </td>
-                      <td className="px-3 py-2">
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          max="100"
-                          value={line.discountPercent}
-                          onChange={(e) =>
-                            setLines((prev) =>
-                              prev.map((l) =>
-                                l.key === line.key
-                                  ? { ...l, discountPercent: Number(e.target.value) }
-                                  : l
-                              )
-                            )
-                          }
-                          className="w-full px-2 py-1.5 text-sm border border-slate-200 rounded font-mono-tabular"
-                        />
-                      </td>
-                      <td className="px-3 py-2">
-                        <select
-                          value={line.gstRate}
-                          onChange={(e) =>
-                            setLines((prev) =>
-                              prev.map((l) =>
-                                l.key === line.key ? { ...l, gstRate: Number(e.target.value) } : l
-                              )
-                            )
-                          }
-                          className="w-full px-2 py-1.5 text-sm border border-slate-200 rounded bg-white font-mono-tabular"
-                        >
-                          {GST_RATES.map((r) => (
-                            <option key={r} value={r}>
-                              {r}%
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="px-3 py-2 text-right font-mono-tabular">
-                        {formatINR(calc.taxableValue)}
-                      </td>
-                      <td className="px-3 py-2 text-right font-mono-tabular text-slate-600">
-                        {formatINR(calc.cgstAmount + calc.sgstAmount + calc.igstAmount)}
-                      </td>
-                      <td className="px-3 py-2 text-right font-mono-tabular font-semibold text-slate-900">
-                        {formatINR(calc.totalAmount)}
-                      </td>
-                      <td className="px-3 py-2 text-center">
-                        <button
-                          type="button"
-                          onClick={() => setLines((prev) => prev.filter((l) => l.key !== line.key))}
-                          className="p-1 text-slate-400 hover:text-red-600"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                          </select>
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono-tabular">
+                          {formatINR(calc.taxableValue)}
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono-tabular text-slate-600">
+                          {formatINR(calc.cgstAmount + calc.sgstAmount + calc.igstAmount)}
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono-tabular font-semibold text-slate-900">
+                          {formatINR(calc.totalAmount)}
+                        </td>
+                        <td className="px-3 py-2 text-center">
+                          <button
+                            type="button"
+                            onClick={() => setLines((prev) => prev.filter((l) => l.key !== line.key))}
+                            className="p-1 text-slate-400 hover:text-red-600"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
           </div>
 
           {/* Payment & Totals */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+          <div className="border-t border-slate-200 pt-6 grid grid-cols-1 lg:grid-cols-2 gap-10">
+            <div className="space-y-4">
               <h3 className="text-sm font-semibold text-slate-900">Supplier Payment</h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Amount Paid Now (₹)</label>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Amount Paid Now (₹)
+                  </label>
                   <input
                     type="number"
                     step="0.01"
@@ -536,13 +707,15 @@ export const PurchasesPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setPaidAmount(totals.grandTotal)}
-                    className="mt-1 text-xs text-blue-600 hover:underline"
+                    className="mt-1 text-xs text-slate-600 underline underline-offset-2 hover:text-slate-900"
                   >
                     Mark Full Paid ({formatINR(totals.grandTotal)})
                   </button>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Payment Method</label>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Payment Method
+                  </label>
                   <select
                     value={paymentMethod}
                     onChange={(e) => setPaymentMethod(e.target.value as SettlementMethod)}
@@ -556,7 +729,9 @@ export const PurchasesPage: React.FC = () => {
                 </div>
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Purchase Notes</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Purchase Notes
+                </label>
                 <input
                   type="text"
                   value={notes}
@@ -567,7 +742,7 @@ export const PurchasesPage: React.FC = () => {
               </div>
             </div>
 
-            <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-2.5 text-sm">
+            <div className="space-y-2.5 text-sm">
               <div className="flex justify-between text-slate-600">
                 <span>Taxable Value</span>
                 <span className="font-mono-tabular">{formatINR(totals.taxableValue)}</span>
@@ -603,7 +778,7 @@ export const PurchasesPage: React.FC = () => {
               </div>
               <div className="flex justify-between text-xs text-slate-500">
                 <span>Balance Payable to Supplier</span>
-                <span className="font-mono-tabular font-medium text-amber-700">
+                <span className="font-mono-tabular font-medium text-orange-600">
                   {formatINR(Math.max(0, totals.grandTotal - paidAmount))}
                 </span>
               </div>
@@ -611,7 +786,7 @@ export const PurchasesPage: React.FC = () => {
                 <button
                   type="submit"
                   disabled={saving}
-                  className="px-5 py-2.5 text-sm font-medium text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 disabled:opacity-50"
+                  className="px-5 py-2.5 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 disabled:opacity-50"
                 >
                   {saving ? 'Saving Purchase...' : 'Save Purchase & Increase Stock'}
                 </button>
@@ -621,28 +796,26 @@ export const PurchasesPage: React.FC = () => {
         </form>
       ) : (
         <>
-          <div className="bg-white border border-slate-200 rounded-xl p-4 flex items-center justify-between gap-3">
-            <div className="relative flex-1 max-w-md">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search by purchase no, supplier, or bill no..."
-                className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-lg"
-              />
-            </div>
+          <div className="relative max-w-md">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search by purchase no, supplier, or bill no..."
+              className="w-full pl-9 pr-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-md focus:bg-white focus:border-blue-600 focus:outline-none"
+            />
           </div>
 
-          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="border-t border-slate-200">
             {filteredPurchases.length === 0 ? (
-              <div className="p-12 text-center text-sm text-slate-500">
+              <div className="py-12 text-center text-sm text-slate-500">
                 No purchases recorded yet. Click &ldquo;Record Purchase&rdquo; to add stock from a supplier.
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-sm text-left">
-                  <thead className="bg-slate-50 text-xs text-slate-500 border-b border-slate-200">
+                <table className="w-full text-sm text-left bg-white">
+                  <thead className="text-xs text-slate-500 border-b border-slate-200">
                     <tr>
                       <th className="px-4 py-3 font-medium">Purchase No</th>
                       <th className="px-4 py-3 font-medium">Date</th>
@@ -663,7 +836,9 @@ export const PurchasesPage: React.FC = () => {
                         </td>
                         <td className="px-4 py-3 font-mono-tabular text-slate-600">{p.purchaseDate}</td>
                         <td className="px-4 py-3 text-slate-900">{p.supplierName}</td>
-                        <td className="px-4 py-3 font-mono-tabular text-slate-600">{p.supplierInvoiceNo}</td>
+                        <td className="px-4 py-3 font-mono-tabular text-slate-600">
+                          {p.supplierInvoiceNo}
+                        </td>
                         <td className="px-4 py-3 text-right font-mono-tabular">
                           {formatINR(p.taxableValue)}
                         </td>
@@ -674,7 +849,11 @@ export const PurchasesPage: React.FC = () => {
                           {formatINR(p.grandTotal)}
                         </td>
                         <td className="px-4 py-3 text-right font-mono-tabular">
-                          <span className={p.balanceDue > 0 ? 'text-amber-700 font-medium' : 'text-emerald-700'}>
+                          <span
+                            className={
+                              p.balanceDue > 0 ? 'text-orange-600 font-medium' : 'text-green-600'
+                            }
+                          >
                             {p.balanceDue > 0 ? formatINR(p.balanceDue) : 'Paid'}
                           </span>
                         </td>
@@ -683,7 +862,7 @@ export const PurchasesPage: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => openPurchaseDetails(p, false)}
-                              className="p-1.5 text-slate-500 hover:text-blue-600"
+                              className="p-1.5 text-slate-500 hover:text-slate-900"
                               title="View Items"
                             >
                               <Eye className="w-4 h-4" />
@@ -710,8 +889,8 @@ export const PurchasesPage: React.FC = () => {
 
       {/* Quick Supplier Modal */}
       {showSupModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="bg-white border border-slate-200 rounded-xl max-w-lg w-full p-6 space-y-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+          <div className="bg-white border border-slate-200 rounded-lg max-w-lg w-full p-6 space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-base font-semibold text-slate-900">Quick Add Supplier</h2>
               <button type="button" onClick={() => setShowSupModal(false)} className="text-slate-400">
@@ -720,7 +899,9 @@ export const PurchasesPage: React.FC = () => {
             </div>
             <form onSubmit={handleQuickSupplier} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="sm:col-span-2">
-                <label className="block text-xs font-medium text-slate-700 mb-1">Supplier Name *</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Supplier Name *
+                </label>
                 <input
                   type="text"
                   required
@@ -730,7 +911,9 @@ export const PurchasesPage: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Contact Number</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Contact Number
+                </label>
                 <input
                   type="text"
                   value={supForm.contactNumber}
@@ -739,7 +922,9 @@ export const PurchasesPage: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Supplier GSTIN</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Supplier GSTIN
+                </label>
                 <input
                   type="text"
                   value={supForm.gstin}
@@ -793,7 +978,7 @@ export const PurchasesPage: React.FC = () => {
                 <button
                   type="submit"
                   disabled={saving}
-                  className="px-4 py-2 text-sm text-white bg-blue-600 rounded-lg"
+                  className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700"
                 >
                   Save Supplier
                 </button>
@@ -805,12 +990,14 @@ export const PurchasesPage: React.FC = () => {
 
       {/* Purchase Detail / Return Modal */}
       {selectedPurchase && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 overflow-y-auto">
-          <div className="bg-white border border-slate-200 rounded-xl max-w-2xl w-full p-6 space-y-4 my-8">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 overflow-y-auto">
+          <div className="bg-white border border-slate-200 rounded-lg max-w-2xl w-full p-6 space-y-4 my-8">
             <div className="flex items-center justify-between">
               <div>
                 <h2 className="text-lg font-semibold text-slate-900">
-                  {returnMode ? 'Purchase Return & Debit Note' : `Purchase ${selectedPurchase.purchaseNumber}`}
+                  {returnMode
+                    ? 'Purchase Return & Debit Note'
+                    : `Purchase ${selectedPurchase.purchaseNumber}`}
                 </h2>
                 <p className="text-xs text-slate-500">
                   Supplier: {selectedPurchase.supplierName} · Bill: {selectedPurchase.supplierInvoiceNo} · Date:{' '}
@@ -828,10 +1015,10 @@ export const PurchasesPage: React.FC = () => {
 
             <form onSubmit={handlePurchaseReturnSubmit} className="space-y-4">
               <div className="overflow-x-auto border border-slate-200 rounded-lg">
-                <table className="w-full text-sm text-left">
+                <table className="w-full text-sm text-left bg-white">
                   <thead className="bg-slate-50 text-xs text-slate-500">
                     <tr>
-                      <th className="px-3 py-2">Product</th>
+                      <th className="px-3 py-2">Product / Variant</th>
                       <th className="px-3 py-2 text-right">Purchased Qty</th>
                       <th className="px-3 py-2 text-right">Rate</th>
                       <th className="px-3 py-2 text-right">GST</th>
@@ -840,32 +1027,49 @@ export const PurchasesPage: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {selectedItems.map((it) => (
-                      <tr key={it.productId}>
-                        <td className="px-3 py-2 font-medium">{it.productName}</td>
-                        <td className="px-3 py-2 text-right font-mono-tabular">
-                          {it.quantity} {it.unit}
-                        </td>
-                        <td className="px-3 py-2 text-right font-mono-tabular">{formatINR(it.rate)}</td>
-                        <td className="px-3 py-2 text-right font-mono-tabular">{it.gstRate}%</td>
-                        <td className="px-3 py-2 text-right font-mono-tabular">{formatINR(it.totalAmount)}</td>
-                        {returnMode && (
-                          <td className="px-3 py-2 text-right">
-                            <input
-                              type="number"
-                              step="0.01"
-                              min="0"
-                              max={it.quantity}
-                              value={returnQtys[it.productId] || 0}
-                              onChange={(e) =>
-                                setReturnQtys({ ...returnQtys, [it.productId]: Number(e.target.value) })
-                              }
-                              className="w-20 px-2 py-1 text-right border border-slate-200 rounded font-mono-tabular"
-                            />
+                    {selectedItems.map((it) => {
+                      const rowKey = getReturnRowKey(it);
+                      return (
+                        <tr key={rowKey}>
+                          <td className="px-3 py-2">
+                            <div className="font-medium text-slate-900">
+                              {it.productName}
+                              {it.variantName ? ` — ${it.variantName}` : ''}
+                            </div>
+                            {it.sku && (
+                              <div className="text-[11px] text-slate-500 font-mono-tabular">
+                                {it.sku}
+                              </div>
+                            )}
                           </td>
-                        )}
-                      </tr>
-                    ))}
+                          <td className="px-3 py-2 text-right font-mono-tabular">
+                            {it.quantity} {it.unit}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono-tabular">
+                            {formatINR(it.rate)}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono-tabular">{it.gstRate}%</td>
+                          <td className="px-3 py-2 text-right font-mono-tabular">
+                            {formatINR(it.totalAmount)}
+                          </td>
+                          {returnMode && (
+                            <td className="px-3 py-2 text-right">
+                              <input
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                max={it.quantity}
+                                value={returnQtys[rowKey] || 0}
+                                onChange={(e) =>
+                                  setReturnQtys({ ...returnQtys, [rowKey]: Number(e.target.value) })
+                                }
+                                className="w-20 px-2 py-1 text-right border border-slate-200 rounded font-mono-tabular"
+                              />
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

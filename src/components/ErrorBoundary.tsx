@@ -1,5 +1,4 @@
 import React from 'react';
-import { AlertTriangle, RefreshCw } from 'lucide-react';
 
 interface State {
   hasError: boolean;
@@ -40,18 +39,14 @@ export class ErrorBoundary extends React.Component<
 
       return (
         <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-          <div className="max-w-lg w-full bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-            <div className="flex items-center gap-3 text-red-600">
-              <AlertTriangle className="w-6 h-6 shrink-0" />
-              <h2 className="text-lg font-semibold text-slate-900">Something went wrong</h2>
-            </div>
+          <div className="max-w-md w-full bg-white border border-slate-200 rounded-lg p-6 space-y-4">
+            <h2 className="text-lg font-semibold text-slate-900">Something went wrong</h2>
             <p className="text-sm text-slate-600 leading-relaxed break-words">{friendly}</p>
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors"
+              className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 transition-colors"
             >
-              <RefreshCw className="w-4 h-4" />
               Reload Application
             </button>
           </div>

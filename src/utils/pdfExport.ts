@@ -276,7 +276,8 @@ export function generateGstInvoicePdf(
     styles: { cellPadding: 2 },
   });
 
-  const afterTableY = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 6;
+  const afterTableY =
+    ((doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? tableStartY + 20) + 6;
 
   // Totals block
   doc.setFontSize(8.5);
@@ -365,7 +366,8 @@ export function generateReportPdf(
   });
 
   if (summaryLines.length > 0) {
-    let y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 8;
+    let y =
+      ((doc as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? 40) + 8;
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(9.5);
     doc.setTextColor(15, 23, 42);

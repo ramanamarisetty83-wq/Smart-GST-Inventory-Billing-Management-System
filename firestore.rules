@@ -24,7 +24,7 @@ service cloud.firestore {
     }
 
     function isBootstrappedOwner() {
-      return isSignedIn() && (request.auth.token.email == 'vishnumarisetty02@gmail.com' || request.auth.token.email == 'necai2507@gmail.com');
+      return isSignedIn() && (request.auth.token.email.lower() == 'vishnumarisetty02@gmail.com' || request.auth.token.email.lower() == 'necai2507@gmail.com');
     }
 
     function hasActiveRoleDoc() {
@@ -155,7 +155,7 @@ service cloud.firestore {
         'businessId', 'productCode', 'name', 'categoryId', 'categoryName', 'barcode', 'hsnCode',
         'unit', 'purchasePrice', 'sellingPrice', 'gstRate', 'taxInclusive', 'openingStock',
         'purchasedQty', 'soldQty', 'salesReturnedQty', 'purchaseReturnedQty', 'adjustmentQty',
-        'currentStock', 'minStockLevel', 'active', 'createdAt', 'updatedAt'
+        'currentStock', 'minStockLevel', 'active', 'hasVariants', 'createdAt', 'updatedAt'
       ])
       && isBusinessScoped(d)
       && isNonEmptyStr(d.productCode, 40)
@@ -169,6 +169,47 @@ service cloud.firestore {
       && isNonNeg(d.sellingPrice)
       && isNonNeg(d.gstRate) && d.gstRate <= 28
       && d.taxInclusive is bool
+      && isNonNeg(d.openingStock)
+      && isNonNeg(d.purchasedQty)
+      && isNonNeg(d.soldQty)
+      && isNonNeg(d.salesReturnedQty)
+      && isNonNeg(d.purchaseReturnedQty)
+      && isNum(d.adjustmentQty)
+      && isNum(d.currentStock)
+      && isNonNeg(d.minStockLevel)
+      && d.active is bool
+      && (!('hasVariants' in d) || d.hasVariants is bool);
+    }
+
+    function isValidProductVariant(d) {
+      return d.keys().hasAll([
+        'businessId', 'productId', 'productName', 'sku', 'variantName', 'variantType',
+        'sizeValue', 'displayUnit', 'baseUnit', 'rateUnit', 'weightInGrams', 'isLoose',
+        'priceLocked', 'purchasePrice', 'sellingPrice', 'openingStock', 'purchasedQty',
+        'soldQty', 'salesReturnedQty', 'purchaseReturnedQty', 'adjustmentQty',
+        'currentStock', 'minStockLevel', 'active', 'createdAt', 'updatedAt'
+      ]) && d.keys().hasOnly([
+        'businessId', 'productId', 'productName', 'sku', 'variantName', 'variantType',
+        'sizeValue', 'displayUnit', 'baseUnit', 'rateUnit', 'weightInGrams', 'isLoose',
+        'priceLocked', 'purchasePrice', 'sellingPrice', 'openingStock', 'purchasedQty',
+        'soldQty', 'salesReturnedQty', 'purchaseReturnedQty', 'adjustmentQty',
+        'currentStock', 'minStockLevel', 'active', 'createdAt', 'updatedAt'
+      ])
+      && isBusinessScoped(d)
+      && isNonEmptyStr(d.productId, 128)
+      && isNonEmptyStr(d.productName, 200)
+      && isNonEmptyStr(d.sku, 64)
+      && isNonEmptyStr(d.variantName, 100)
+      && (d.variantType in ['packet', 'loose', 'grade'])
+      && isNonNeg(d.sizeValue)
+      && (d.displayUnit in ['g', 'kg', 'mm', 'packet'])
+      && (d.baseUnit in ['g', 'packet', 'mm'])
+      && (d.rateUnit in ['packet', 'kg', 'g'])
+      && isNonNeg(d.weightInGrams)
+      && d.isLoose is bool
+      && d.priceLocked is bool
+      && isNonNeg(d.purchasePrice)
+      && isNonNeg(d.sellingPrice)
       && isNonNeg(d.openingStock)
       && isNonNeg(d.purchasedQty)
       && isNonNeg(d.soldQty)
@@ -266,7 +307,8 @@ service cloud.firestore {
       ]) && d.keys().hasOnly([
         'businessId', 'purchaseId', 'productId', 'productName', 'hsnCode', 'unit',
         'quantity', 'rate', 'discountPercent', 'discountAmount', 'taxableValue',
-        'gstRate', 'cgstAmount', 'sgstAmount', 'igstAmount', 'totalAmount'
+        'gstRate', 'cgstAmount', 'sgstAmount', 'igstAmount', 'totalAmount',
+        'variantId', 'variantName', 'sku', 'baseUnit', 'billingUnit', 'baseQty'
       ])
       && isBusinessScoped(d)
       && d.purchaseId == purchaseId
@@ -278,7 +320,13 @@ service cloud.firestore {
       && isNonNeg(d.rate) && isNonNeg(d.discountPercent) && isNonNeg(d.discountAmount)
       && isNonNeg(d.taxableValue) && isNonNeg(d.gstRate)
       && isNonNeg(d.cgstAmount) && isNonNeg(d.sgstAmount) && isNonNeg(d.igstAmount)
-      && isNonNeg(d.totalAmount);
+      && isNonNeg(d.totalAmount)
+      && (!('variantId' in d) || isOptStr(d.variantId, 128))
+      && (!('variantName' in d) || isOptStr(d.variantName, 100))
+      && (!('sku' in d) || isOptStr(d.sku, 64))
+      && (!('baseUnit' in d) || (d.baseUnit in ['g', 'packet', 'mm']))
+      && (!('billingUnit' in d) || (d.billingUnit in ['g', 'kg', 'mm', 'packet']))
+      && (!('baseQty' in d) || isNonNeg(d.baseQty));
     }
 
     function isValidSale(d) {
@@ -334,7 +382,8 @@ service cloud.firestore {
       ]) && d.keys().hasOnly([
         'businessId', 'saleId', 'productId', 'productName', 'hsnCode', 'unit',
         'quantity', 'rate', 'purchaseCost', 'discountPercent', 'discountAmount',
-        'taxableValue', 'gstRate', 'cgstAmount', 'sgstAmount', 'igstAmount', 'totalAmount'
+        'taxableValue', 'gstRate', 'cgstAmount', 'sgstAmount', 'igstAmount', 'totalAmount',
+        'variantId', 'variantName', 'sku', 'baseUnit', 'billingUnit', 'baseQty'
       ])
       && isBusinessScoped(d)
       && d.saleId == saleId
@@ -347,7 +396,13 @@ service cloud.firestore {
       && isNonNeg(d.discountPercent) && isNonNeg(d.discountAmount)
       && isNonNeg(d.taxableValue) && isNonNeg(d.gstRate)
       && isNonNeg(d.cgstAmount) && isNonNeg(d.sgstAmount) && isNonNeg(d.igstAmount)
-      && isNonNeg(d.totalAmount);
+      && isNonNeg(d.totalAmount)
+      && (!('variantId' in d) || isOptStr(d.variantId, 128))
+      && (!('variantName' in d) || isOptStr(d.variantName, 100))
+      && (!('sku' in d) || isOptStr(d.sku, 64))
+      && (!('baseUnit' in d) || (d.baseUnit in ['g', 'packet', 'mm']))
+      && (!('billingUnit' in d) || (d.billingUnit in ['g', 'kg', 'mm', 'packet']))
+      && (!('baseQty' in d) || isNonNeg(d.baseQty));
     }
 
     function isValidStockMovement(d) {
@@ -358,7 +413,8 @@ service cloud.firestore {
       ]) && d.keys().hasOnly([
         'businessId', 'productId', 'productName', 'productCode', 'movementType',
         'quantityDelta', 'previousStock', 'newStock', 'referenceType', 'referenceId',
-        'referenceNumber', 'reason', 'createdBy', 'createdAt'
+        'referenceNumber', 'reason', 'createdBy', 'createdAt',
+        'variantId', 'variantName', 'unit'
       ])
       && isBusinessScoped(d)
       && isNonEmptyStr(d.productId, 128)
@@ -370,7 +426,10 @@ service cloud.firestore {
       && isOptStr(d.referenceId, 128)
       && isOptStr(d.referenceNumber, 80)
       && isOptStr(d.reason, 300)
-      && isNonEmptyStr(d.createdBy, 128);
+      && isNonEmptyStr(d.createdBy, 128)
+      && (!('variantId' in d) || isOptStr(d.variantId, 128))
+      && (!('variantName' in d) || isOptStr(d.variantName, 100))
+      && (!('unit' in d) || isOptStr(d.unit, 24));
     }
 
     function isValidPayment(d) {
@@ -426,14 +485,18 @@ service cloud.firestore {
       return d.keys().hasAll([
         'businessId', 'returnId', 'productId', 'productName', 'quantity', 'rate', 'gstRate', 'taxableValue', 'totalAmount'
       ]) && d.keys().hasOnly([
-        'businessId', 'returnId', 'productId', 'productName', 'quantity', 'rate', 'gstRate', 'taxableValue', 'totalAmount'
+        'businessId', 'returnId', 'productId', 'productName', 'quantity', 'rate', 'gstRate', 'taxableValue', 'totalAmount',
+        'variantId', 'variantName', 'baseQty'
       ])
       && isBusinessScoped(d)
       && d.returnId == returnId
       && isNonEmptyStr(d.productId, 128)
       && isNonEmptyStr(d.productName, 200)
       && isNum(d.quantity) && d.quantity > 0
-      && isNonNeg(d.rate) && isNonNeg(d.gstRate) && isNonNeg(d.taxableValue) && isNonNeg(d.totalAmount);
+      && isNonNeg(d.rate) && isNonNeg(d.gstRate) && isNonNeg(d.taxableValue) && isNonNeg(d.totalAmount)
+      && (!('variantId' in d) || isOptStr(d.variantId, 128))
+      && (!('variantName' in d) || isOptStr(d.variantName, 100))
+      && (!('baseQty' in d) || isNonNeg(d.baseQty));
     }
 
     function isValidExpense(d) {
@@ -560,7 +623,7 @@ service cloud.firestore {
 
     match /users/{userId} {
       allow get: if isValidId(userId) && isSignedIn() && (userId == request.auth.uid || isAdmin());
-      allow list: if isAdmin() && existing().uid is string;
+      allow list: if isAdmin();
       allow create: if isValidId(userId) && isSignedIn() && userId == request.auth.uid
         && isValidUser(incoming()) && incoming().uid == request.auth.uid
         && incoming().createdAt == request.time && incoming().updatedAt == request.time;
@@ -573,17 +636,17 @@ service cloud.firestore {
 
     match /staff_roles/{userId} {
       allow get: if isValidId(userId) && isSignedIn() && (userId == request.auth.uid || isAdmin());
-      allow list: if isAdmin() && existing().uid is string;
+      allow list: if isAdmin();
       allow create: if isValidId(userId) && isValidStaffRole(incoming()) && incoming().updatedAt == request.time
         && (
           isAdmin()
           || (
             isSignedIn() && userId == request.auth.uid && incoming().uid == request.auth.uid
-            && incoming().email == request.auth.token.email
+            && incoming().email == request.auth.token.email.lower()
             && ('inviteId' in incoming()) && isValidId(incoming().inviteId)
             && exists(/databases/$(database)/documents/staff_invites/$(incoming().inviteId))
             && get(/databases/$(database)/documents/staff_invites/$(incoming().inviteId)).data.active == true
-            && get(/databases/$(database)/documents/staff_invites/$(incoming().inviteId)).data.email == request.auth.token.email
+            && get(/databases/$(database)/documents/staff_invites/$(incoming().inviteId)).data.email == request.auth.token.email.lower()
             && incoming().role == get(/databases/$(database)/documents/staff_invites/$(incoming().inviteId)).data.role
             && incoming().active == true
           )
@@ -594,8 +657,8 @@ service cloud.firestore {
     }
 
     match /staff_invites/{inviteId} {
-      allow get: if isValidId(inviteId) && isSignedIn() && (isAdmin() || existing().email == request.auth.token.email);
-      allow list: if isSignedIn() && isBusinessScoped(existing()) && (isAdmin() || existing().email == request.auth.token.email);
+      allow get: if isValidId(inviteId) && isSignedIn() && (isAdmin() || existing().email == request.auth.token.email.lower());
+      allow list: if isSignedIn() && isBusinessScoped(existing()) && (isAdmin() || existing().email == request.auth.token.email.lower());
       allow create: if isValidId(inviteId) && isAdmin() && isValidStaffInvite(incoming())
         && incoming().createdAt == request.time && incoming().updatedAt == request.time;
       allow update: if isValidId(inviteId) && isAdmin() && isValidStaffInvite(incoming())
@@ -630,6 +693,25 @@ service cloud.firestore {
           )
         );
       allow delete: if isValidId(productId) && isAdmin();
+    }
+
+    match /product_variants/{variantId} {
+      allow get: if isValidId(variantId) && isTeamMember();
+      allow list: if isTeamMember() && isBusinessScoped(existing());
+      allow create: if isValidId(variantId) && isTeamMember() && isValidProductVariant(incoming())
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(variantId) && isValidProductVariant(incoming())
+        && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isTeamMember()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'purchasedQty', 'soldQty', 'salesReturnedQty', 'purchaseReturnedQty', 'currentStock', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(variantId) && isAdmin();
     }
 
     match /customers/{customerId} {

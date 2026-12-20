@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { CreditCard, Edit2, Plus, Search, X } from 'lucide-react';
+import { Edit2, Plus, Search, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { recordPaymentTransaction, saveCustomer } from '../services/firestoreService';
 import { INDIAN_STATES, type CustomerRecord, type SettlementMethod } from '../types/domain';
@@ -150,40 +150,38 @@ export const CustomersPage: React.FC = () => {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Customers</h1>
-          <p className="text-sm text-slate-500">
+          <h1 className="text-2xl font-semibold text-slate-900 tracking-tight">Customers</h1>
+          <p className="text-sm text-slate-500 mt-0.5">
             Manage GST-registered and unregistered buyers, place of supply, and pending balances
           </p>
         </div>
         <button
           type="button"
           onClick={openNew}
-          className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700"
+          className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 transition-colors"
         >
           <Plus className="w-4 h-4" />
           Add Customer
         </button>
       </div>
 
-      <div className="bg-white border border-slate-200 rounded-xl p-4">
-        <div className="relative max-w-md">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by customer name, phone, or GSTIN..."
-            className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-lg"
-          />
-        </div>
+      <div className="relative max-w-md">
+        <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+        <input
+          type="text"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search by customer name, phone, or GSTIN..."
+          className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-md bg-white focus:border-blue-600 focus:outline-none"
+        />
       </div>
 
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+      <div className="border-t border-slate-200 overflow-hidden">
         {filtered.length === 0 ? (
-          <div className="p-10 text-center text-sm text-slate-500">No customers found.</div>
+          <div className="py-12 text-center text-sm text-slate-500">No customers found.</div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm text-left">
+            <table className="w-full text-sm text-left bg-white">
               <thead className="bg-slate-50 text-xs text-slate-500 border-b border-slate-200">
                 <tr>
                   <th className="px-4 py-3 font-medium">Customer Name</th>
@@ -212,7 +210,7 @@ export const CustomersPage: React.FC = () => {
                       {formatINR(c.totalPurchases)}
                     </td>
                     <td className="px-4 py-3 text-right font-mono-tabular">
-                      <span className={c.pendingBalance > 0 ? 'text-amber-700 font-semibold' : 'text-emerald-700'}>
+                      <span className={c.pendingBalance > 0 ? 'text-orange-600 font-semibold' : 'text-green-600'}>
                         {formatINR(c.pendingBalance)}
                       </span>
                     </td>
@@ -222,16 +220,16 @@ export const CustomersPage: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => openPaymentModal(c)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-emerald-700 bg-emerald-50 rounded hover:bg-emerald-100"
+                            className="px-2.5 py-1 text-xs font-medium text-slate-800 border border-slate-200 rounded-md hover:bg-slate-50 transition-colors"
                           >
-                            <CreditCard className="w-3.5 h-3.5" />
                             Receive
                           </button>
                         )}
                         <button
                           type="button"
                           onClick={() => openEdit(c)}
-                          className="p-1.5 text-slate-500 hover:text-blue-600"
+                          aria-label={`Edit ${c.name}`}
+                          className="p-1.5 text-slate-500 hover:text-slate-900 transition-colors"
                         >
                           <Edit2 className="w-4 h-4" />
                         </button>
@@ -247,8 +245,8 @@ export const CustomersPage: React.FC = () => {
 
       {/* Customer Modal */}
       {showModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="bg-white border border-slate-200 rounded-xl max-w-lg w-full p-6 space-y-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+          <div className="bg-white border border-slate-200 rounded-lg max-w-lg w-full p-6 space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-semibold text-slate-900">
                 {editing ? 'Edit Customer' : 'Add Customer'}
@@ -345,18 +343,18 @@ export const CustomersPage: React.FC = () => {
                   className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
                 />
               </div>
-              <div className="sm:col-span-2 flex justify-end gap-2 pt-3 border-t border-slate-100">
+              <div className="sm:col-span-2 flex justify-end gap-2 pt-3 border-t border-slate-200">
                 <button
                   type="button"
                   onClick={() => setShowModal(false)}
-                  className="px-4 py-2 text-sm bg-slate-100 rounded-lg"
+                  className="px-4 py-2 text-sm text-slate-700 border border-slate-200 rounded-md hover:bg-slate-50 transition-colors"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg"
+                  className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 transition-colors disabled:opacity-50"
                 >
                   {saving ? 'Saving...' : 'Save Customer'}
                 </button>
@@ -368,8 +366,8 @@ export const CustomersPage: React.FC = () => {
 
       {/* Receive Payment Modal */}
       {payCustomer && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full p-6 space-y-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+          <div className="bg-white border border-slate-200 rounded-lg max-w-md w-full p-6 space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-base font-semibold text-slate-900">
                 Receive Payment — {payCustomer.name}
@@ -432,11 +430,11 @@ export const CustomersPage: React.FC = () => {
                 placeholder="Reference / Notes"
                 className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
               />
-              <div className="flex justify-end gap-2 pt-2">
-                <button type="button" onClick={() => setPayCustomer(null)} className="px-4 py-2 text-sm bg-slate-100 rounded-lg">
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+                <button type="button" onClick={() => setPayCustomer(null)} className="px-4 py-2 text-sm text-slate-700 border border-slate-200 rounded-md hover:bg-slate-50 transition-colors">
                   Cancel
                 </button>
-                <button type="submit" disabled={saving} className="px-4 py-2 text-sm font-medium text-white bg-emerald-600 rounded-lg">
+                <button type="submit" disabled={saving} className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 transition-colors disabled:opacity-50">
                   Record Receipt
                 </button>
               </div>

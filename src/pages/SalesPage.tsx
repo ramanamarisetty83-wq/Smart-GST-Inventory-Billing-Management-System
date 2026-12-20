@@ -1,12 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import {
-  AlertTriangle,
   Barcode,
   Ban,
-  Plus,
+  Lock,
   RotateCcw,
   Search,
-  ShieldAlert,
   Trash2,
   X,
 } from 'lucide-react';
@@ -22,8 +20,10 @@ import {
   INDIAN_STATES,
   type PaymentMethod,
   type PricingMode,
+  type ProductVariantRecord,
   type SaleItemRecord,
   type SaleRecord,
+  type VariantDisplayUnit,
 } from '../types/domain';
 import {
   amountInWordsINR,
@@ -32,14 +32,23 @@ import {
   determineSupplyType,
   formatINR,
   formatInvoiceSeq,
+  round2,
   todayIsoDate,
   validateGstin,
 } from '../utils/gst';
-import { ConfirmModal } from '../components/ConfirmModal';
+import {
+  convertGramsToKg,
+  convertWeightToGrams,
+  formatVariantRateLabel,
+  formatVariantStock,
+  resolveVariantQuantities,
+} from '../utils/variants';
 
 interface SaleDraftLine {
   key: string;
   productId: string;
+  variantId?: string;
+  billingUnit?: VariantDisplayUnit;
   quantity: number;
   rate: number;
   discountPercent: number;
@@ -51,7 +60,7 @@ interface SalesPageProps {
 }
 
 export const SalesPage: React.FC<SalesPageProps> = ({ onOpenInvoice }) => {
-  const { products, customers, sales, business, actor, role, notify } = useApp();
+  const { products, productVariants, customers, sales, business, actor, role, notify } = useApp();
 
   const [tab, setTab] = useState<'pos' | 'history'>('pos');
   const [barcodeInput, setBarcodeInput] = useState('');
@@ -84,6 +93,20 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenInvoice }) => {
   const [cancelTarget, setCancelTarget] = useState<SaleRecord | null>(null);
   const [cancelReason, setCancelReason] = useState('');
 
+  const variantsByProduct = useMemo(() => {
+    const map = new Map<string, ProductVariantRecord[]>();
+    for (const v of productVariants) {
+      if (!v.active) continue;
+      const list = map.get(v.productId) || [];
+      list.push(v);
+      map.set(v.productId, list);
+    }
+    map.forEach((list) =>
+      list.sort((a, b) => a.variantName.localeCompare(b.variantName, undefined, { numeric: true }))
+    );
+    return map;
+  }, [productVariants]);
+
   const supplyType = useMemo(
     () => determineSupplyType(business.gstStateCode || '37', placeOfSupplyCode),
     [business.gstStateCode, placeOfSupplyCode]
@@ -92,17 +115,33 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenInvoice }) => {
   const computedLines = useMemo(() => {
     return lines.map((line) => {
       const prod = products.find((p) => p.id === line.productId);
+      const variant = line.variantId
+        ? productVariants.find((v) => v.id === line.variantId)
+        : undefined;
+      const billingUnit: VariantDisplayUnit =
+        line.billingUnit ||
+        (variant ? (variant.baseUnit === 'g' ? 'kg' : variant.displayUnit) : 'packet');
+      const resolved = variant
+        ? resolveVariantQuantities({
+            quantity: line.quantity,
+            billingUnit,
+            baseUnit: variant.baseUnit,
+            rateUnit: variant.rateUnit,
+          })
+        : { baseQty: round2(line.quantity), rateQty: round2(line.quantity) };
+      const effectiveRate =
+        variant && variant.priceLocked && role !== 'admin' ? variant.sellingPrice : line.rate;
       const calc = calculateLineItemGst({
-        quantity: line.quantity,
-        rate: line.rate,
+        quantity: resolved.rateQty,
+        rate: effectiveRate,
         discountPercent: line.discountPercent,
         gstRate: line.gstRate,
         taxInclusive: pricingMode === 'inclusive',
         supplyType,
       });
-      return { line, prod, calc };
+      return { line, prod, variant, billingUnit, resolved, effectiveRate, calc };
     });
-  }, [lines, products, pricingMode, supplyType]);
+  }, [lines, products, productVariants, pricingMode, supplyType, role]);
 
   const totals = useMemo(
     () => calculateInvoiceTotals(computedLines.map((c) => c.calc)),
@@ -115,30 +154,66 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenInvoice }) => {
       : totals.grandTotal
     : paidAmount;
 
-  const hasStockShortage = useMemo(() => {
+  const { hasStockShortage, shortageByVariant, shortageByProduct } = useMemo(() => {
+    const reqByVar = new Map<string, number>();
     const reqByProd = new Map<string, number>();
-    for (const l of lines) {
-      reqByProd.set(l.productId, (reqByProd.get(l.productId) || 0) + l.quantity);
+    for (const c of computedLines) {
+      if (c.variant) {
+        reqByVar.set(c.variant.id, round2((reqByVar.get(c.variant.id) || 0) + c.resolved.baseQty));
+      } else if (c.prod) {
+        reqByProd.set(c.prod.id, round2((reqByProd.get(c.prod.id) || 0) + c.resolved.baseQty));
+      }
+    }
+    const shortVars = new Set<string>();
+    const shortProds = new Set<string>();
+    for (const [vid, qty] of reqByVar.entries()) {
+      const v = productVariants.find((x) => x.id === vid);
+      if (v && qty > v.currentStock) shortVars.add(vid);
     }
     for (const [pid, qty] of reqByProd.entries()) {
-      const prod = products.find((p) => p.id === pid);
-      if (prod && qty > prod.currentStock) return true;
+      const p = products.find((x) => x.id === pid);
+      if (p && qty > p.currentStock) shortProds.add(pid);
     }
-    return false;
-  }, [lines, products]);
+    return {
+      hasStockShortage: shortVars.size > 0 || shortProds.size > 0,
+      shortageByVariant: shortVars,
+      shortageByProduct: shortProds,
+    };
+  }, [computedLines, products, productVariants]);
 
-  const addProductToCart = (productId: string) => {
+  const addProductOrVariantToCart = (productId: string, variantId?: string) => {
     const prod = products.find((p) => p.id === productId);
     if (!prod) return;
     if (!prod.active) {
       notify('error', `Product "${prod.name}" is inactive.`);
       return;
     }
+
+    const activeVars = variantsByProduct.get(productId) || [];
+    const chosenVar = variantId
+      ? productVariants.find((v) => v.id === variantId && v.active)
+      : activeVars.length > 0
+      ? activeVars[0]
+      : undefined;
+
+    if (variantId && !chosenVar) {
+      notify('error', 'Selected variant is inactive or missing.');
+      return;
+    }
+
+    const initialUnit: VariantDisplayUnit | undefined = chosenVar
+      ? chosenVar.baseUnit === 'g'
+        ? 'kg'
+        : chosenVar.displayUnit
+      : undefined;
+
     setLines((prev) => {
-      const existing = prev.find((l) => l.productId === productId);
+      const existing = prev.find(
+        (l) => l.productId === productId && (l.variantId || '') === (chosenVar?.id || '')
+      );
       if (existing) {
         return prev.map((l) =>
-          l.productId === productId ? { ...l, quantity: l.quantity + 1 } : l
+          l.key === existing.key ? { ...l, quantity: round2(l.quantity + (existing.billingUnit === 'g' ? 50 : 1)) } : l
         );
       }
       return [
@@ -146,8 +221,10 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenInvoice }) => {
         {
           key: `${Date.now()}_${Math.random()}`,
           productId: prod.id,
+          variantId: chosenVar?.id,
+          billingUnit: initialUnit,
           quantity: 1,
-          rate: prod.sellingPrice,
+          rate: chosenVar ? chosenVar.sellingPrice : prod.sellingPrice,
           discountPercent: 0,
           gstRate: prod.gstRate,
         },
@@ -155,18 +232,63 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenInvoice }) => {
     });
   };
 
+  const handleCartVariantChange = (lineKey: string, newVariantId: string) => {
+    const v = productVariants.find((x) => x.id === newVariantId);
+    if (!v) return;
+    setLines((prev) =>
+      prev.map((l) =>
+        l.key === lineKey
+          ? {
+              ...l,
+              variantId: v.id,
+              billingUnit: v.baseUnit === 'g' ? 'kg' : v.displayUnit,
+              quantity: 1,
+              rate: v.sellingPrice,
+            }
+          : l
+      )
+    );
+  };
+
+  const handleBillingUnitToggle = (lineKey: string, nextUnit: 'g' | 'kg') => {
+    setLines((prev) =>
+      prev.map((l) => {
+        if (l.key !== lineKey || l.billingUnit === nextUnit) return l;
+        const convertedQty =
+          nextUnit === 'g'
+            ? convertWeightToGrams(l.quantity, 'kg')
+            : convertGramsToKg(l.quantity);
+        return {
+          ...l,
+          billingUnit: nextUnit,
+          quantity: convertedQty > 0 ? convertedQty : nextUnit === 'g' ? 100 : 1,
+        };
+      })
+    );
+  };
+
   const handleBarcodeSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const code = barcodeInput.trim().toLowerCase();
     if (!code) return;
-    const matched = products.find(
-      (p) => p.active && (p.barcode.toLowerCase() === code || p.productCode.toLowerCase() === code)
-    );
-    if (!matched) {
-      notify('error', `No active product found for barcode/code "${barcodeInput}".`);
+
+    // 1. Check variant SKU first
+    const matchedVar = productVariants.find((v) => v.active && v.sku.toLowerCase() === code);
+    if (matchedVar) {
+      addProductOrVariantToCart(matchedVar.productId, matchedVar.id);
+      setBarcodeInput('');
       return;
     }
-    addProductToCart(matched.id);
+
+    // 2. Fallback to product barcode or code
+    const matchedProd = products.find(
+      (p) => p.active && (p.barcode.toLowerCase() === code || p.productCode.toLowerCase() === code)
+    );
+    if (!matchedProd) {
+      notify('error', `No active product or variant SKU found for "${barcodeInput}".`);
+      return;
+    }
+    addProductOrVariantToCart(matchedProd.id);
     setBarcodeInput('');
   };
 
@@ -176,15 +298,21 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenInvoice }) => {
       .filter((p) => {
         if (!p.active) return false;
         if (!q) return true;
+        const pVars = variantsByProduct.get(p.id) || [];
+        const varMatch = pVars.some(
+          (v) => v.variantName.toLowerCase().includes(q) || v.sku.toLowerCase().includes(q)
+        );
         return (
           p.name.toLowerCase().includes(q) ||
           p.productCode.toLowerCase().includes(q) ||
           p.barcode.toLowerCase().includes(q) ||
-          p.hsnCode.toLowerCase().includes(q)
+          p.hsnCode.toLowerCase().includes(q) ||
+          varMatch
         );
       })
-      .slice(0, 18);
-  }, [products, productQuery]);
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .slice(0, 24);
+  }, [products, variantsByProduct, productQuery]);
 
   const handleCustomerSelect = (cid: string) => {
     setCustomerId(cid);
@@ -248,12 +376,14 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenInvoice }) => {
           paymentMethod,
           paidAmount: Number(effectivePaid),
           adminOverrideUsed: Boolean(adminOverrideUsed && role === 'admin'),
-          items: lines.map((l) => ({
-            productId: l.productId,
-            quantity: Number(l.quantity),
-            rate: Number(l.rate),
-            discountPercent: Number(l.discountPercent),
-            gstRate: Number(l.gstRate),
+          items: computedLines.map((c) => ({
+            productId: c.line.productId,
+            variantId: c.line.variantId,
+            billingUnit: c.line.variantId ? c.billingUnit : undefined,
+            quantity: Number(c.line.quantity),
+            rate: Number(c.effectiveRate),
+            discountPercent: Number(c.line.discountPercent),
+            gstRate: Number(c.line.gstRate),
           })),
         },
         actor
@@ -271,6 +401,8 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenInvoice }) => {
     }
   };
 
+  const getReturnRowKey = (it: SaleItemRecord) => it.id || it.variantId || it.productId;
+
   const openReturnModal = async (s: SaleRecord) => {
     setReturnSale(s);
     setReturnReason('');
@@ -279,7 +411,7 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenInvoice }) => {
       setReturnItems(items);
       const qMap: Record<string, number> = {};
       items.forEach((it) => {
-        qMap[it.productId] = 0;
+        qMap[getReturnRowKey(it)] = 0;
       });
       setReturnQtys(qMap);
     } catch (err) {
@@ -291,13 +423,24 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenInvoice }) => {
     e.preventDefault();
     if (!actor || !returnSale) return;
     const chosen = returnItems
-      .map((it) => ({
-        productId: it.productId,
-        productName: it.productName,
-        quantity: Number(returnQtys[it.productId] || 0),
-        rate: it.rate,
-        gstRate: it.gstRate,
-      }))
+      .map((it) => {
+        const key = getReturnRowKey(it);
+        const qty = Number(returnQtys[key] || 0);
+        const baseQty =
+          it.variantId && it.baseQty && it.quantity > 0
+            ? round2((qty / it.quantity) * it.baseQty)
+            : undefined;
+        return {
+          productId: it.productId,
+          productName: it.productName,
+          variantId: it.variantId,
+          variantName: it.variantName,
+          baseQty,
+          quantity: qty,
+          rate: it.rate,
+          gstRate: it.gstRate,
+        };
+      })
       .filter((it) => it.quantity > 0);
     if (chosen.length === 0) {
       notify('error', 'Enter a return quantity > 0.');
@@ -357,124 +500,181 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenInvoice }) => {
     formatInvoiceSeq(business.invoiceSeriesPrefix, business.nextInvoiceNumber);
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Sales &amp; POS Billing</h1>
-          <p className="text-sm text-slate-500">
-            Real-time stock-locked GST billing with barcode scanning, multi-rate tax, and automatic inventory deduction
-          </p>
-        </div>
-        <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
-          <button
-            type="button"
-            onClick={() => setTab('pos')}
-            className={`px-4 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
-              tab === 'pos' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
-            }`}
-          >
-            New GST Sale
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('history')}
-            className={`px-4 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
-              tab === 'history' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
-            }`}
-          >
-            Sales &amp; Returns ({sales.length})
-          </button>
-        </div>
+    <div className="space-y-8">
+      <div className="space-y-1">
+        <h1 className="text-2xl font-semibold text-slate-900 tracking-tight">Sales &amp; POS Billing</h1>
+        <p className="text-sm text-slate-500">
+          Select products &amp; variants, bill packets or loose weights (g/kg), and generate stock-locked GST invoices
+        </p>
+      </div>
+
+      <div className="flex items-center gap-6 border-b border-slate-200">
+        <button
+          type="button"
+          onClick={() => setTab('pos')}
+          className={`pb-3 text-sm font-medium border-b-2 -mb-px transition-colors whitespace-nowrap ${
+            tab === 'pos'
+              ? 'border-blue-600 text-slate-900'
+              : 'border-transparent text-slate-500 hover:text-slate-900'
+          }`}
+        >
+          New GST Sale
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('history')}
+          className={`pb-3 text-sm font-medium border-b-2 -mb-px transition-colors whitespace-nowrap ${
+            tab === 'history'
+              ? 'border-blue-600 text-slate-900'
+              : 'border-transparent text-slate-500 hover:text-slate-900'
+          }`}
+        >
+          Sales &amp; Returns ({sales.length})
+        </button>
       </div>
 
       {tab === 'pos' ? (
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
-          {/* Left: Product Search & Barcode Catalog */}
-          <div className="xl:col-span-5 space-y-4">
-            <form
-              onSubmit={handleBarcodeSubmit}
-              className="bg-white border border-slate-200 rounded-xl p-4 space-y-3"
-            >
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-10">
+          {/* Left: Product & Variant Search / Barcode Catalog */}
+          <div className="xl:col-span-5 space-y-5">
+            <form onSubmit={handleBarcodeSubmit} className="space-y-2">
               <label className="block text-xs font-medium text-slate-700">
-                Barcode Scanner (Scan &amp; Press Enter)
+                Barcode / SKU Scanner
               </label>
               <div className="flex gap-2">
                 <div className="relative flex-1">
-                  <Barcode className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <Barcode className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="text"
                     value={barcodeInput}
                     onChange={(e) => setBarcodeInput(e.target.value)}
-                    placeholder="Scan barcode or type product code..."
-                    className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-lg font-mono-tabular"
+                    placeholder="Scan barcode or type variant SKU..."
+                    className="w-full pl-9 pr-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-md font-mono-tabular focus:bg-white focus:border-blue-600 focus:outline-none"
                   />
                 </div>
                 <button
                   type="submit"
-                  className="px-3.5 py-2 text-xs font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 whitespace-nowrap"
+                  className="px-3.5 py-2 text-xs font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 whitespace-nowrap"
                 >
                   Add
                 </button>
               </div>
             </form>
 
-            <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+            <div className="space-y-3 pt-4 border-t border-slate-200">
               <div className="relative">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
                   value={productQuery}
                   onChange={(e) => setProductQuery(e.target.value)}
-                  placeholder="Search products by name, HSN, or code..."
-                  className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-lg"
+                  placeholder="Search product, variant, SKU, or HSN..."
+                  className="w-full pl-9 pr-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-md focus:bg-white focus:border-blue-600 focus:outline-none"
                 />
               </div>
 
-              <div className="max-h-[460px] overflow-y-auto divide-y divide-slate-100">
+              <div className="max-h-[500px] overflow-y-auto divide-y divide-slate-100">
                 {matchingProducts.length === 0 ? (
                   <p className="py-8 text-center text-xs text-slate-500">
                     No active products found.
                   </p>
                 ) : (
-                  matchingProducts.map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => addProductToCart(p.id)}
-                      className="w-full py-2.5 px-2 text-left flex items-center justify-between gap-3 hover:bg-slate-50 rounded transition-colors"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium text-slate-900 truncate">{p.name}</p>
-                        <p className="text-xs text-slate-500 font-mono-tabular">
-                          {p.productCode} · HSN {p.hsnCode} · GST {p.gstRate}%
-                        </p>
-                      </div>
-                      <div className="text-right shrink-0">
-                        <p className="text-sm font-semibold text-slate-900 font-mono-tabular">
-                          {formatINR(p.sellingPrice)}
-                        </p>
-                        <p
-                          className={`text-xs font-mono-tabular ${
-                            p.currentStock <= 0
-                              ? 'text-red-600'
-                              : p.currentStock <= p.minStockLevel
-                              ? 'text-amber-700'
-                              : 'text-emerald-700'
-                          }`}
+                  matchingProducts.map((p) => {
+                    const pVars = variantsByProduct.get(p.id) || [];
+                    if (pVars.length === 0) {
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => addProductOrVariantToCart(p.id)}
+                          className="w-full py-2.5 px-2 text-left flex items-center justify-between gap-3 hover:bg-slate-50 rounded transition-colors"
                         >
-                          Stock: {p.currentStock} {p.unit}
-                        </p>
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-slate-900 truncate">{p.name}</p>
+                            <p className="text-xs text-slate-500 font-mono-tabular">
+                              {p.productCode} · HSN {p.hsnCode} · GST {p.gstRate}%
+                            </p>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <p className="text-sm font-semibold text-slate-900 font-mono-tabular">
+                              {formatINR(p.sellingPrice)}
+                            </p>
+                            <p
+                              className={`text-xs font-mono-tabular ${
+                                p.currentStock <= 0
+                                  ? 'text-red-600'
+                                  : p.currentStock <= p.minStockLevel
+                                  ? 'text-orange-600'
+                                  : 'text-green-600'
+                              }`}
+                            >
+                              Stock: {p.currentStock} {p.unit}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    }
+
+                    return (
+                      <div key={p.id} className="py-2.5 px-2 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-slate-900 truncate">{p.name}</p>
+                            <p className="text-[11px] text-slate-500 font-mono-tabular">
+                              {p.productCode} · HSN {p.hsnCode} · GST {p.gstRate}%
+                            </p>
+                          </div>
+                          <span className="text-[11px] text-slate-400 shrink-0">
+                            {pVars.length} variants
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                          {pVars.map((v) => (
+                            <button
+                              key={v.id}
+                              type="button"
+                              onClick={() => addProductOrVariantToCart(p.id, v.id)}
+                              className="text-left px-2.5 py-1.5 rounded-md border border-slate-200 hover:border-blue-600 hover:bg-slate-50 transition-colors"
+                            >
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="text-xs font-medium text-slate-900 truncate flex items-center gap-1">
+                                  {v.variantName}
+                                  {v.priceLocked && (
+                                    <Lock className="w-2.5 h-2.5 text-orange-600 shrink-0" />
+                                  )}
+                                </span>
+                                <span className="text-xs font-mono-tabular font-semibold text-slate-900 shrink-0">
+                                  {formatINR(v.sellingPrice)}
+                                  <span className="text-[10px] text-slate-400 font-normal">
+                                    {formatVariantRateLabel(v.rateUnit)}
+                                  </span>
+                                </span>
+                              </div>
+                              <div
+                                className={`text-[10px] font-mono-tabular mt-0.5 ${
+                                  v.currentStock <= 0
+                                    ? 'text-red-600'
+                                    : v.currentStock <= v.minStockLevel
+                                    ? 'text-orange-600'
+                                    : 'text-green-600'
+                                }`}
+                              >
+                                {formatVariantStock(v.currentStock, v.baseUnit, v.variantType)}
+                              </div>
+                            </button>
+                          ))}
+                        </div>
                       </div>
-                    </button>
-                  ))
+                    );
+                  })
                 )}
               </div>
             </div>
           </div>
 
           {/* Right: GST Tax Invoice Builder */}
-          <form onSubmit={handleCompleteSale} className="xl:col-span-7 space-y-4">
-            <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+          <form onSubmit={handleCompleteSale} className="xl:col-span-7 space-y-6">
+            <div className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
@@ -489,7 +689,9 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenInvoice }) => {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Invoice Date *</label>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Invoice Date *
+                  </label>
                   <input
                     type="date"
                     required
@@ -499,7 +701,9 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenInvoice }) => {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Pricing Mode</label>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Pricing Mode
+                  </label>
                   <select
                     value={pricingMode}
                     onChange={(e) => setPricingMode(e.target.value as PricingMode)}
@@ -530,7 +734,9 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenInvoice }) => {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Place of Supply *</label>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Place of Supply *
+                  </label>
                   <select
                     value={placeOfSupplyCode}
                     onChange={(e) => {
@@ -552,7 +758,9 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenInvoice }) => {
                 {!customerId && (
                   <>
                     <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">Customer Name</label>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Customer Name
+                      </label>
                       <input
                         type="text"
                         required
@@ -562,7 +770,9 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenInvoice }) => {
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">Customer GSTIN (Optional)</label>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Customer GSTIN (Optional)
+                      </label>
                       <input
                         type="text"
                         value={customerGstin}
@@ -575,12 +785,18 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenInvoice }) => {
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs border-y border-slate-200 py-2.5 text-slate-600">
                 <span>
-                  Origin: <strong>{business.registrationState} ({business.gstStateCode})</strong> → Supply:{' '}
-                  <strong>{placeOfSupplyState} ({placeOfSupplyCode})</strong>
+                  Origin:{' '}
+                  <strong className="text-slate-900">
+                    {business.registrationState} ({business.gstStateCode})
+                  </strong>{' '}
+                  → Supply:{' '}
+                  <strong className="text-slate-900">
+                    {placeOfSupplyState} ({placeOfSupplyCode})
+                  </strong>
                 </span>
-                <span className="font-semibold text-blue-700">
+                <span className="font-medium text-slate-900">
                   {supplyType === 'intra'
                     ? 'Intra-State Supply: CGST + SGST'
                     : 'Inter-State Supply: IGST'}
@@ -589,9 +805,11 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenInvoice }) => {
             </div>
 
             {/* Cart Items */}
-            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-              <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-slate-900">Invoice Line Items ({lines.length})</h3>
+            <div className="border-t border-slate-200 pt-4">
+              <div className="pb-3 flex items-center justify-between">
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Invoice Line Items ({lines.length})
+                </h3>
                 {lines.length > 0 && (
                   <button
                     type="button"
@@ -605,60 +823,123 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenInvoice }) => {
 
               {computedLines.length === 0 ? (
                 <div className="p-10 text-center text-sm text-slate-500">
-                  Click products on the left or scan a barcode to build the invoice.
+                  Select a product variant on the left or scan a SKU/barcode to build the invoice.
                 </div>
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full text-sm text-left">
+                  <table className="w-full text-sm text-left bg-white">
                     <thead className="bg-slate-50 text-xs text-slate-500 border-b border-slate-200">
                       <tr>
-                        <th className="px-3 py-2 font-medium">Item</th>
-                        <th className="px-3 py-2 font-medium w-20">Qty</th>
+                        <th className="px-3 py-2 font-medium">Item / Variant</th>
+                        <th className="px-3 py-2 font-medium w-32">Qty / Unit</th>
                         <th className="px-3 py-2 font-medium w-24">Rate</th>
-                        <th className="px-3 py-2 font-medium w-18">Disc%</th>
-                        <th className="px-3 py-2 font-medium w-20">GST%</th>
+                        <th className="px-3 py-2 font-medium w-16">Disc%</th>
+                        <th className="px-3 py-2 font-medium w-18">GST%</th>
                         <th className="px-3 py-2 font-medium text-right">Total</th>
                         <th className="px-3 py-2 w-8"></th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {computedLines.map(({ line, prod, calc }) => {
-                        const overStock = prod ? line.quantity > prod.currentStock : false;
+                      {computedLines.map(({ line, prod, variant, billingUnit, resolved, effectiveRate, calc }) => {
+                        const overStock = variant
+                          ? shortageByVariant.has(variant.id)
+                          : prod
+                          ? shortageByProduct.has(prod.id)
+                          : false;
+                        const pVars = prod ? variantsByProduct.get(prod.id) || [] : [];
+                        const isRateLocked = Boolean(variant?.priceLocked && role !== 'admin');
+
                         return (
-                          <tr key={line.key} className={overStock ? 'bg-red-50/50' : ''}>
-                            <td className="px-3 py-2">
+                          <tr key={line.key} className={overStock ? 'bg-red-50' : ''}>
+                            <td className="px-3 py-2 space-y-1">
                               <div className="font-medium text-slate-900">{prod?.name}</div>
+                              {pVars.length > 0 && (
+                                <select
+                                  value={line.variantId || ''}
+                                  onChange={(e) => handleCartVariantChange(line.key, e.target.value)}
+                                  className="px-2 py-0.5 text-xs border border-slate-200 rounded bg-white text-slate-700"
+                                >
+                                  {pVars.map((v) => (
+                                    <option key={v.id} value={v.id}>
+                                      {v.variantName} ({v.sku})
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
                               <div className="text-[11px] text-slate-500 font-mono-tabular">
-                                HSN {prod?.hsnCode} · Avail: {prod?.currentStock} {prod?.unit}
+                                HSN {prod?.hsnCode} · Avail:{' '}
+                                {variant
+                                  ? formatVariantStock(variant.currentStock, variant.baseUnit, variant.variantType)
+                                  : `${prod?.currentStock} ${prod?.unit}`}
                                 {overStock && (
                                   <span className="text-red-600 font-semibold"> · Exceeds Stock!</span>
                                 )}
                               </div>
                             </td>
                             <td className="px-3 py-2">
-                              <input
-                                type="number"
-                                step="0.01"
-                                min="0.01"
-                                value={line.quantity}
-                                onChange={(e) =>
-                                  setLines((prev) =>
-                                    prev.map((l) =>
-                                      l.key === line.key
-                                        ? { ...l, quantity: Number(e.target.value) }
-                                        : l
+                              <div className="flex items-center gap-1">
+                                <input
+                                  type="number"
+                                  step="0.01"
+                                  min="0.01"
+                                  value={line.quantity}
+                                  onChange={(e) =>
+                                    setLines((prev) =>
+                                      prev.map((l) =>
+                                        l.key === line.key
+                                          ? { ...l, quantity: Number(e.target.value) }
+                                          : l
+                                      )
                                     )
-                                  )
-                                }
-                                className="w-full px-2 py-1 text-sm border border-slate-200 rounded font-mono-tabular"
-                              />
+                                  }
+                                  className="w-16 px-2 py-1 text-sm border border-slate-200 rounded font-mono-tabular"
+                                />
+                                {variant?.baseUnit === 'g' ? (
+                                  <div className="inline-flex border border-slate-200 rounded overflow-hidden text-[11px]">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleBillingUnitToggle(line.key, 'g')}
+                                      className={`px-1.5 py-1 font-medium ${
+                                        billingUnit === 'g'
+                                          ? 'bg-blue-600 text-white'
+                                          : 'bg-white text-slate-600'
+                                      }`}
+                                    >
+                                      g
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleBillingUnitToggle(line.key, 'kg')}
+                                      className={`px-1.5 py-1 font-medium ${
+                                        billingUnit === 'kg'
+                                          ? 'bg-blue-600 text-white'
+                                          : 'bg-white text-slate-600'
+                                      }`}
+                                    >
+                                      kg
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <span className="text-[11px] text-slate-500 font-mono-tabular">
+                                    {variant ? 'pkt' : prod?.unit}
+                                  </span>
+                                )}
+                              </div>
+                              {variant?.baseUnit === 'g' && (
+                                <div className="text-[10px] text-slate-400 font-mono-tabular mt-0.5">
+                                  {billingUnit === 'g'
+                                    ? `= ${convertGramsToKg(line.quantity)} kg`
+                                    : `= ${resolved.baseQty} g`}
+                                </div>
+                              )}
                             </td>
                             <td className="px-3 py-2">
                               <input
                                 type="number"
                                 step="0.01"
                                 min="0"
-                                value={line.rate}
+                                disabled={isRateLocked}
+                                value={effectiveRate}
                                 onChange={(e) =>
                                   setLines((prev) =>
                                     prev.map((l) =>
@@ -666,8 +947,14 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenInvoice }) => {
                                     )
                                   )
                                 }
-                                className="w-full px-2 py-1 text-sm border border-slate-200 rounded font-mono-tabular"
+                                className="w-full px-2 py-1 text-sm border border-slate-200 rounded font-mono-tabular disabled:bg-orange-50 disabled:text-orange-800"
                               />
+                              <div className="text-[10px] text-slate-400 font-mono-tabular mt-0.5 flex items-center gap-1">
+                                {variant ? formatVariantRateLabel(variant.rateUnit) : ''}
+                                {variant?.priceLocked && (
+                                  <span className="text-orange-600 font-sans font-medium">Fixed</span>
+                                )}
+                              </div>
                             </td>
                             <td className="px-3 py-2">
                               <input
@@ -685,7 +972,7 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenInvoice }) => {
                                     )
                                   )
                                 }
-                                className="w-full px-2 py-1 text-sm border border-slate-200 rounded font-mono-tabular"
+                                className="w-full px-1.5 py-1 text-sm border border-slate-200 rounded font-mono-tabular"
                               />
                             </td>
                             <td className="px-3 py-2">
@@ -698,7 +985,7 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenInvoice }) => {
                                     )
                                   )
                                 }
-                                className="w-full px-1.5 py-1 text-sm border border-slate-200 rounded bg-white font-mono-tabular"
+                                className="w-full px-1 py-1 text-sm border border-slate-200 rounded bg-white font-mono-tabular"
                               >
                                 {GST_RATES.map((r) => (
                                   <option key={r} value={r}>
@@ -729,9 +1016,8 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenInvoice }) => {
             </div>
 
             {hasStockShortage && (
-              <div className="bg-red-50 border border-red-200 rounded-xl p-4 space-y-2">
-                <div className="flex items-center gap-2 text-red-700 text-sm font-medium">
-                  <AlertTriangle className="w-4 h-4 shrink-0" />
+              <div className="bg-red-50 border border-red-200 rounded-md p-4 space-y-2">
+                <div className="text-red-600 text-sm font-medium">
                   Requested quantity exceeds available stock for one or more items.
                 </div>
                 {role === 'admin' ? (
@@ -741,7 +1027,6 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenInvoice }) => {
                       checked={adminOverrideUsed}
                       onChange={(e) => setAdminOverrideUsed(e.target.checked)}
                     />
-                    <ShieldAlert className="w-3.5 h-3.5" />
                     Enable Admin Approved Stock Exception (Allow Oversell)
                   </label>
                 ) : (
@@ -753,7 +1038,7 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenInvoice }) => {
             )}
 
             {/* Payment & Tax Summary */}
-            <div className="bg-white border border-slate-200 rounded-xl p-5 grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div className="border-t border-slate-200 pt-5 grid grid-cols-1 md:grid-cols-2 gap-8">
               <div className="space-y-3">
                 <label className="block text-xs font-medium text-slate-700">Payment Method</label>
                 <div className="grid grid-cols-4 gap-1.5">
@@ -772,7 +1057,7 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenInvoice }) => {
                       }}
                       className={`py-2 text-xs font-medium rounded-lg border uppercase ${
                         paymentMethod === m
-                          ? 'bg-slate-900 text-white border-slate-900'
+                          ? 'bg-blue-600 text-white border-blue-600'
                           : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                       }`}
                     >
@@ -809,7 +1094,9 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenInvoice }) => {
                     />
                   </div>
                 )}
-                <p className="text-xs text-slate-500 italic pt-1">{amountInWordsINR(totals.grandTotal)}</p>
+                <p className="text-xs text-slate-500 italic pt-1">
+                  {amountInWordsINR(totals.grandTotal)}
+                </p>
               </div>
 
               <div className="space-y-2 text-sm">
@@ -850,14 +1137,14 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenInvoice }) => {
                 </div>
                 <div className="flex justify-between text-xs text-slate-500">
                   <span>Balance Due</span>
-                  <span className="font-mono-tabular font-medium text-amber-700">
+                  <span className="font-mono-tabular font-medium text-orange-600">
                     {formatINR(Math.max(0, totals.grandTotal - effectivePaid))}
                   </span>
                 </div>
                 <button
                   type="submit"
                   disabled={saving || lines.length === 0}
-                  className="w-full mt-2 py-2.5 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-50"
+                  className="w-full mt-2 py-2.5 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 disabled:opacity-50"
                 >
                   {saving ? 'Generating GST Invoice...' : 'Finalize & Generate GST Invoice'}
                 </button>
@@ -866,54 +1153,52 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenInvoice }) => {
           </form>
         </div>
       ) : (
-        <div className="space-y-4">
-          <div className="bg-white border border-slate-200 rounded-xl p-4">
-            <div className="relative max-w-md">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={historySearch}
-                onChange={(e) => setHistorySearch(e.target.value)}
-                placeholder="Search invoices by number or customer..."
-                className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-lg"
-              />
-            </div>
+        <div className="space-y-5">
+          <div className="relative max-w-md">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={historySearch}
+              onChange={(e) => setHistorySearch(e.target.value)}
+              placeholder="Search invoices by number or customer..."
+              className="w-full pl-9 pr-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-md focus:bg-white focus:border-blue-600 focus:outline-none"
+            />
           </div>
 
-          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="border-t border-slate-200">
             {filteredSales.length === 0 ? (
-              <div className="p-12 text-center text-sm text-slate-500">No invoices found.</div>
+              <div className="py-12 text-center text-sm text-slate-500">No invoices found.</div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-sm text-left">
-                  <thead className="bg-slate-50 text-xs text-slate-500 border-b border-slate-200">
+                <table className="w-full text-sm text-left bg-white">
+                  <thead className="text-xs text-slate-500 border-b border-slate-200">
                     <tr>
-                      <th className="px-4 py-3 font-medium">Invoice No</th>
-                      <th className="px-4 py-3 font-medium">Date</th>
-                      <th className="px-4 py-3 font-medium">Customer</th>
-                      <th className="px-4 py-3 font-medium">Supply</th>
-                      <th className="px-4 py-3 font-medium text-right">Taxable</th>
-                      <th className="px-4 py-3 font-medium text-right">GST</th>
-                      <th className="px-4 py-3 font-medium text-right">Total</th>
-                      <th className="px-4 py-3 font-medium text-right">Status</th>
-                      <th className="px-4 py-3 font-medium text-right">Actions</th>
+                      <th className="py-3 pr-4 font-medium">Invoice No</th>
+                      <th className="py-3 px-4 font-medium">Date</th>
+                      <th className="py-3 px-4 font-medium">Customer</th>
+                      <th className="py-3 px-4 font-medium">Supply</th>
+                      <th className="py-3 px-4 font-medium text-right">Taxable</th>
+                      <th className="py-3 px-4 font-medium text-right">GST</th>
+                      <th className="py-3 px-4 font-medium text-right">Total</th>
+                      <th className="py-3 px-4 font-medium text-right">Status</th>
+                      <th className="py-3 pl-4 font-medium text-right">Actions</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-slate-200">
                     {filteredSales.map((s) => (
                       <tr key={s.id} className="hover:bg-slate-50">
-                        <td className="px-4 py-3 font-mono-tabular font-medium text-slate-900">
+                        <td className="py-3 pr-4 font-mono-tabular font-medium text-slate-900">
                           <button
                             type="button"
                             onClick={() => onOpenInvoice(s.id)}
-                            className="text-blue-600 hover:underline"
+                            className="text-slate-900 underline underline-offset-4 hover:text-slate-600"
                           >
                             {s.invoiceNumber}
                           </button>
                         </td>
-                        <td className="px-4 py-3 font-mono-tabular text-slate-600">{s.invoiceDate}</td>
-                        <td className="px-4 py-3 text-slate-900">{s.customerName}</td>
-                        <td className="px-4 py-3 text-xs text-slate-600 uppercase">
+                        <td className="py-3 px-4 font-mono-tabular text-slate-600">{s.invoiceDate}</td>
+                        <td className="py-3 px-4 text-slate-900">{s.customerName}</td>
+                        <td className="py-3 px-4 text-xs text-slate-600 capitalize">
                           {s.supplyType} ({s.placeOfSupplyCode})
                         </td>
                         <td className="px-4 py-3 text-right font-mono-tabular">
@@ -931,8 +1216,8 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenInvoice }) => {
                               s.status === 'cancelled'
                                 ? 'text-red-600'
                                 : s.paymentStatus === 'paid'
-                                ? 'text-emerald-700'
-                                : 'text-amber-700'
+                                ? 'text-green-600'
+                                : 'text-orange-600'
                             }`}
                           >
                             {s.status === 'cancelled'
@@ -948,7 +1233,7 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenInvoice }) => {
                               <button
                                 type="button"
                                 onClick={() => openReturnModal(s)}
-                                className="p-1.5 text-slate-500 hover:text-blue-600"
+                                className="p-1.5 text-slate-500 hover:text-slate-900"
                                 title="Sales Return & Credit Note"
                               >
                                 <RotateCcw className="w-4 h-4" />
@@ -978,8 +1263,8 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenInvoice }) => {
 
       {/* Sales Return & Credit Note Modal */}
       {returnSale && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 overflow-y-auto">
-          <div className="bg-white border border-slate-200 rounded-xl max-w-2xl w-full p-6 space-y-4 my-8">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 overflow-y-auto">
+          <div className="bg-white border border-slate-200 rounded-lg max-w-2xl w-full p-6 space-y-4 my-8">
             <div className="flex items-center justify-between">
               <div>
                 <h2 className="text-lg font-semibold text-slate-900">
@@ -997,38 +1282,50 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenInvoice }) => {
             </div>
             <form onSubmit={handleReturnSubmit} className="space-y-4">
               <div className="overflow-x-auto border border-slate-200 rounded-lg">
-                <table className="w-full text-sm text-left">
+                <table className="w-full text-sm text-left bg-white">
                   <thead className="bg-slate-50 text-xs text-slate-500">
                     <tr>
-                      <th className="px-3 py-2">Product</th>
+                      <th className="px-3 py-2">Product / Variant</th>
                       <th className="px-3 py-2 text-right">Billed Qty</th>
                       <th className="px-3 py-2 text-right">Rate</th>
                       <th className="px-3 py-2 text-right">Return Qty</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {returnItems.map((it) => (
-                      <tr key={it.productId}>
-                        <td className="px-3 py-2 font-medium">{it.productName}</td>
-                        <td className="px-3 py-2 text-right font-mono-tabular">
-                          {it.quantity} {it.unit}
-                        </td>
-                        <td className="px-3 py-2 text-right font-mono-tabular">{formatINR(it.rate)}</td>
-                        <td className="px-3 py-2 text-right">
-                          <input
-                            type="number"
-                            step="0.01"
-                            min="0"
-                            max={it.quantity}
-                            value={returnQtys[it.productId] || 0}
-                            onChange={(e) =>
-                              setReturnQtys({ ...returnQtys, [it.productId]: Number(e.target.value) })
-                            }
-                            className="w-24 px-2 py-1 text-right border border-slate-200 rounded font-mono-tabular"
-                          />
-                        </td>
-                      </tr>
-                    ))}
+                    {returnItems.map((it) => {
+                      const rowKey = getReturnRowKey(it);
+                      return (
+                        <tr key={rowKey}>
+                          <td className="px-3 py-2">
+                            <div className="font-medium text-slate-900">{it.productName}</div>
+                            {it.sku && (
+                              <div className="text-[11px] text-slate-500 font-mono-tabular">
+                                {it.sku}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono-tabular">
+                            {it.quantity} {it.unit}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono-tabular">
+                            {formatINR(it.rate)}
+                          </td>
+                          <td className="px-3 py-2 text-right">
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              max={it.quantity}
+                              value={returnQtys[rowKey] || 0}
+                              onChange={(e) =>
+                                setReturnQtys({ ...returnQtys, [rowKey]: Number(e.target.value) })
+                              }
+                              className="w-24 px-2 py-1 text-right border border-slate-200 rounded font-mono-tabular"
+                            />
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -1051,7 +1348,7 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenInvoice }) => {
                 <button
                   type="submit"
                   disabled={saving}
-                  className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700"
+                  className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700"
                 >
                   {saving ? 'Issuing Credit Note...' : 'Record Return & Restore Stock'}
                 </button>
@@ -1063,8 +1360,8 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenInvoice }) => {
 
       {/* Admin Cancel Invoice Confirmation */}
       {cancelTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full p-6 space-y-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+          <div className="bg-white border border-slate-200 rounded-lg max-w-md w-full p-6 space-y-4">
             <h2 className="text-base font-semibold text-slate-900">
               Cancel Invoice {cancelTarget.invoiceNumber}
             </h2>

@@ -5,7 +5,6 @@ import {
   getDoc,
   getDocs,
   limit,
-  orderBy,
   query,
   runTransaction,
   serverTimestamp,
@@ -36,6 +35,7 @@ import type {
   PaymentStatus,
   PricingMode,
   ProductRecord,
+  ProductVariantRecord,
   PurchaseItemRecord,
   PurchaseRecord,
   ReturnItemRecord,
@@ -49,6 +49,10 @@ import type {
   SupplierRecord,
   SupplyType,
   UserRole,
+  VariantBaseUnit,
+  VariantDisplayUnit,
+  VariantRateUnit,
+  VariantType,
 } from '../types/domain';
 import { DEFAULT_BUSINESS_CONFIG } from '../types/domain';
 import {
@@ -58,6 +62,10 @@ import {
   formatInvoiceSeq,
   round2,
 } from '../utils/gst';
+import {
+  resolveVariantQuantities,
+  STANDARD_SPICE_CATALOG,
+} from '../utils/variants';
 
 export interface ActorContext {
   uid: string;
@@ -69,6 +77,26 @@ export interface ActorContext {
 function makeId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 8);
   return `${prefix}_${Date.now()}_${rand}`;
+}
+
+function clip(value: string | undefined | null, maxLen: number): string {
+  return String(value ?? '').trim().slice(0, maxLen);
+}
+
+function clipNonEmpty(value: string | undefined | null, maxLen: number, fallback: string): string {
+  const trimmed = String(value ?? '').trim().slice(0, maxLen);
+  return trimmed.length > 0 ? trimmed : fallback.slice(0, maxLen);
+}
+
+function safeInt(value: unknown, min = 1): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return min;
+  return Math.max(min, Math.floor(num));
+}
+
+function safeStateCode(code: string | undefined | null): string {
+  const cleaned = String(code ?? '').trim();
+  return /^[0-9]{2}$/.test(cleaned) ? cleaned : '37';
 }
 
 export async function syncUserAndRole(user: User): Promise<{
@@ -194,22 +222,53 @@ export async function saveBusinessConfig(
 ): Promise<void> {
   const ref = doc(db, 'businesses', BUSINESS_ID);
   const logId = makeId('audit');
+  const cleanConfig: BusinessConfig = {
+    businessId: BUSINESS_ID,
+    businessName: clipNonEmpty(config.businessName, 150, 'JP Traders'),
+    country: clipNonEmpty(config.country, 64, 'India'),
+    registrationState: clipNonEmpty(config.registrationState, 80, 'Andhra Pradesh'),
+    gstRegistrationType: clipNonEmpty(config.gstRegistrationType, 80, 'Regular GST Registration'),
+    gstStateCode: safeStateCode(config.gstStateCode),
+    currency: clipNonEmpty(config.currency, 8, 'INR'),
+    currencySymbol: clipNonEmpty(config.currencySymbol, 4, '₹'),
+    billingType: clipNonEmpty(config.billingType, 64, 'GST Tax Invoice'),
+    gstin: clip(config.gstin, 15).toUpperCase(),
+    address: clip(config.address, 500),
+    phone: clip(config.phone, 30),
+    email: clip(config.email, 120),
+    logoDataUrl: String(config.logoDataUrl ?? '').slice(0, 200000),
+    bankName: clip(config.bankName, 120),
+    bankAccountNo: clip(config.bankAccountNo, 40),
+    bankIfsc: clip(config.bankIfsc, 20).toUpperCase(),
+    bankBranch: clip(config.bankBranch, 120),
+    invoiceSignatureText: clip(config.invoiceSignatureText, 120),
+    financialYear: clipNonEmpty(config.financialYear, 16, '2026-27'),
+    invoiceSeriesPrefix: clipNonEmpty(config.invoiceSeriesPrefix, 30, 'JPT/26-27/'),
+    nextInvoiceNumber: safeInt(config.nextInvoiceNumber, 1),
+    nextPurchaseNumber: safeInt(config.nextPurchaseNumber, 1),
+    nextCreditNoteNumber: safeInt(config.nextCreditNoteNumber, 1),
+    nextDebitNoteNumber: safeInt(config.nextDebitNoteNumber, 1),
+    nextReturnNumber: safeInt(config.nextReturnNumber, 1),
+  };
   try {
     const batch = writeBatch(db);
     batch.set(ref, {
-      ...config,
-      businessId: BUSINESS_ID,
+      ...cleanConfig,
       updatedAt: serverTimestamp(),
     });
     batch.set(doc(db, 'audit_logs', logId), {
       businessId: BUSINESS_ID,
       actorUid: actor.uid,
-      actorEmail: actor.email,
-      actorRole: actor.role,
+      actorEmail: clipNonEmpty(actor.email, 150, 'unknown'),
+      actorRole: clipNonEmpty(actor.role, 24, 'admin'),
       action: 'UPDATE_BUSINESS_SETTINGS',
       entityType: 'business',
       entityId: BUSINESS_ID,
-      summary: `Updated JP Traders business/GST settings (FY ${config.financialYear}, Series ${config.invoiceSeriesPrefix})`,
+      summary: clipNonEmpty(
+        `Updated JP Traders business/GST settings (FY ${cleanConfig.financialYear}, Series ${cleanConfig.invoiceSeriesPrefix})`,
+        400,
+        'Updated settings'
+      ),
       createdAt: serverTimestamp(),
     });
     await batch.commit();
@@ -263,18 +322,18 @@ export async function updateStaffRoleRecord(
     batch.update(doc(db, 'staff_roles', targetUid), {
       role: updates.role,
       active: updates.active,
-      displayName: updates.displayName,
+      displayName: clipNonEmpty(updates.displayName, 120, updates.email || 'User'),
       updatedAt: serverTimestamp(),
     });
     batch.set(doc(db, 'audit_logs', makeId('audit')), {
       businessId: BUSINESS_ID,
       actorUid: actor.uid,
-      actorEmail: actor.email,
-      actorRole: actor.role,
+      actorEmail: clipNonEmpty(actor.email, 150, 'unknown'),
+      actorRole: clipNonEmpty(actor.role, 24, 'admin'),
       action: 'UPDATE_STAFF_ROLE',
       entityType: 'staff_role',
       entityId: targetUid,
-      summary: `Updated ${updates.email} role=${updates.role}, active=${updates.active}`,
+      summary: clipNonEmpty(`Updated ${updates.email} role=${updates.role}, active=${updates.active}`, 400, 'Updated staff role'),
       createdAt: serverTimestamp(),
     });
     await batch.commit();
@@ -504,15 +563,15 @@ export async function importProductsBatch(
       const opening = round2(Math.max(0, row.openingStock));
       batch.set(doc(db, 'products', id), {
         businessId: BUSINESS_ID,
-        productCode: row.productCode.trim(),
-        name: row.name.trim(),
-        categoryId: row.categoryId || '',
-        categoryName: row.categoryName.trim() || 'General',
-        barcode: row.barcode.trim(),
-        hsnCode: row.hsnCode.trim() || '0000',
-        unit: row.unit.trim().toUpperCase() || 'PCS',
-        purchasePrice: round2(Math.max(0, row.purchasePrice)),
-        sellingPrice: round2(Math.max(0, row.sellingPrice)),
+        productCode: clipNonEmpty(row.productCode, 40, `JPT-${id.slice(-4)}`),
+        name: clipNonEmpty(row.name, 200, 'Unnamed Product'),
+        categoryId: clip(row.categoryId, 128),
+        categoryName: clipNonEmpty(row.categoryName, 100, 'General'),
+        barcode: clip(row.barcode, 64),
+        hsnCode: clipNonEmpty(row.hsnCode, 16, '0000'),
+        unit: clipNonEmpty(row.unit, 24, 'PCS').toUpperCase(),
+        purchasePrice: round2(Math.max(0, Number(row.purchasePrice) || 0)),
+        sellingPrice: round2(Math.max(0, Number(row.sellingPrice) || 0)),
         gstRate: Math.min(28, Math.max(0, Number(row.gstRate) || 0)),
         taxInclusive: Boolean(row.taxInclusive),
         openingStock: opening,
@@ -522,7 +581,7 @@ export async function importProductsBatch(
         purchaseReturnedQty: 0,
         adjustmentQty: 0,
         currentStock: opening,
-        minStockLevel: round2(Math.max(0, row.minStockLevel)),
+        minStockLevel: round2(Math.max(0, Number(row.minStockLevel) || 0)),
         active: true,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -531,15 +590,15 @@ export async function importProductsBatch(
         batch.set(doc(db, 'stock_movements', makeId('mov')), {
           businessId: BUSINESS_ID,
           productId: id,
-          productName: row.name.trim(),
-          productCode: row.productCode.trim(),
+          productName: clipNonEmpty(row.name, 200, 'Unnamed Product'),
+          productCode: clipNonEmpty(row.productCode, 40, `JPT-${id.slice(-4)}`),
           movementType: 'opening',
           quantityDelta: opening,
           previousStock: 0,
           newStock: opening,
           referenceType: 'import',
           referenceId: id,
-          referenceNumber: row.productCode.trim(),
+          referenceNumber: clip(row.productCode, 80),
           reason: 'Excel/CSV import opening stock',
           createdBy: actor.uid,
           createdAt: serverTimestamp(),
@@ -562,6 +621,352 @@ export async function importProductsBatch(
     createdAt: serverTimestamp(),
   });
   return count;
+}
+
+// --- Product Variants & Standard 12-Product Catalog ---
+export interface ProductVariantInput {
+  id?: string;
+  productId: string;
+  productName: string;
+  sku: string;
+  variantName: string;
+  variantType: VariantType;
+  sizeValue: number;
+  displayUnit: VariantDisplayUnit;
+  baseUnit: VariantBaseUnit;
+  rateUnit: VariantRateUnit;
+  weightInGrams: number;
+  isLoose: boolean;
+  priceLocked: boolean;
+  purchasePrice: number;
+  sellingPrice: number;
+  openingStock: number;
+  minStockLevel: number;
+  active: boolean;
+}
+
+export async function saveProductVariant(
+  input: ProductVariantInput,
+  actor: ActorContext
+): Promise<string> {
+  const cleanSku = clipNonEmpty(input.sku, 64, '').toUpperCase();
+  if (!cleanSku) throw new Error('SKU / Unique Product Code is required.');
+  if (!input.productId) throw new Error('Please select a parent product.');
+  if (!input.variantName.trim()) throw new Error('Variant name is required.');
+
+  const id = input.id ? sanitizeDocId(input.id) : makeId('var');
+
+  try {
+    // Check SKU uniqueness across this business
+    const dupSnap = await getDocs(
+      query(
+        collection(db, 'product_variants'),
+        where('businessId', '==', BUSINESS_ID),
+        where('sku', '==', cleanSku),
+        limit(5)
+      )
+    );
+    const conflict = dupSnap.docs.find((d) => d.id !== id);
+    if (conflict) {
+      throw new Error(`SKU "${cleanSku}" is already used by another variant.`);
+    }
+
+    const purchasePrice = round2(Math.max(0, Number(input.purchasePrice) || 0));
+    const sellingPrice = round2(Math.max(0, Number(input.sellingPrice) || 0));
+    const minStockLevel = round2(Math.max(0, Number(input.minStockLevel) || 0));
+    const sizeValue = round2(Math.max(0, Number(input.sizeValue) || 0));
+    const weightInGrams = round2(Math.max(0, Number(input.weightInGrams) || 0));
+
+    const batch = writeBatch(db);
+
+    if (input.id) {
+      batch.update(doc(db, 'product_variants', id), {
+        productId: clipNonEmpty(input.productId, 128, ''),
+        productName: clipNonEmpty(input.productName, 200, 'Product'),
+        sku: cleanSku,
+        variantName: clipNonEmpty(input.variantName, 100, 'Variant'),
+        variantType: input.variantType,
+        sizeValue,
+        displayUnit: input.displayUnit,
+        baseUnit: input.baseUnit,
+        rateUnit: input.rateUnit,
+        weightInGrams,
+        isLoose: Boolean(input.isLoose),
+        priceLocked: Boolean(input.priceLocked),
+        purchasePrice,
+        sellingPrice,
+        minStockLevel,
+        active: Boolean(input.active),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const openingStock = round2(Math.max(0, Number(input.openingStock) || 0));
+      batch.set(doc(db, 'product_variants', id), {
+        businessId: BUSINESS_ID,
+        productId: clipNonEmpty(input.productId, 128, ''),
+        productName: clipNonEmpty(input.productName, 200, 'Product'),
+        sku: cleanSku,
+        variantName: clipNonEmpty(input.variantName, 100, 'Variant'),
+        variantType: input.variantType,
+        sizeValue,
+        displayUnit: input.displayUnit,
+        baseUnit: input.baseUnit,
+        rateUnit: input.rateUnit,
+        weightInGrams,
+        isLoose: Boolean(input.isLoose),
+        priceLocked: Boolean(input.priceLocked),
+        purchasePrice,
+        sellingPrice,
+        openingStock,
+        purchasedQty: 0,
+        soldQty: 0,
+        salesReturnedQty: 0,
+        purchaseReturnedQty: 0,
+        adjustmentQty: 0,
+        currentStock: openingStock,
+        minStockLevel,
+        active: Boolean(input.active),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      if (openingStock > 0) {
+        batch.set(doc(db, 'stock_movements', makeId('mov')), {
+          businessId: BUSINESS_ID,
+          productId: input.productId,
+          productName: clipNonEmpty(`${input.productName} - ${input.variantName}`, 200, 'Variant'),
+          productCode: clipNonEmpty(cleanSku, 40, 'VAR'),
+          variantId: id,
+          variantName: clipNonEmpty(input.variantName, 100, 'Variant'),
+          unit: input.baseUnit,
+          movementType: 'opening',
+          quantityDelta: openingStock,
+          previousStock: 0,
+          newStock: openingStock,
+          referenceType: 'variant',
+          referenceId: id,
+          referenceNumber: clip(cleanSku, 80),
+          reason: `Opening stock (${input.variantName})`,
+          createdBy: actor.uid,
+          createdAt: serverTimestamp(),
+        });
+      }
+    }
+
+    if (actor.role === 'admin') {
+      batch.update(doc(db, 'products', input.productId), {
+        hasVariants: true,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    batch.set(doc(db, 'audit_logs', makeId('audit')), {
+      businessId: BUSINESS_ID,
+      actorUid: actor.uid,
+      actorEmail: clipNonEmpty(actor.email, 150, 'unknown'),
+      actorRole: clipNonEmpty(actor.role, 24, 'admin'),
+      action: input.id ? 'UPDATE_VARIANT' : 'CREATE_VARIANT',
+      entityType: 'product_variant',
+      entityId: id,
+      summary: clipNonEmpty(
+        `${input.id ? 'Updated' : 'Created'} variant ${input.productName} — ${input.variantName} (${cleanSku})`,
+        400,
+        'Saved variant'
+      ),
+      createdAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+    return id;
+  } catch (error) {
+    if (error instanceof Error && (error.message.includes('SKU') || error.message.includes('required') || error.message.includes('select'))) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.WRITE, `product_variants/${id}`);
+  }
+}
+
+export async function deleteProductVariant(
+  variantId: string,
+  label: string,
+  actor: ActorContext
+): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'product_variants', variantId));
+    await setDoc(doc(db, 'audit_logs', makeId('audit')), {
+      businessId: BUSINESS_ID,
+      actorUid: actor.uid,
+      actorEmail: clipNonEmpty(actor.email, 150, 'unknown'),
+      actorRole: clipNonEmpty(actor.role, 24, 'admin'),
+      action: 'DELETE_VARIANT',
+      entityType: 'product_variant',
+      entityId: variantId,
+      summary: clipNonEmpty(`Deleted variant ${label}`, 400, 'Deleted variant'),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `product_variants/${variantId}`);
+  }
+}
+
+/**
+ * Idempotently seeds the 12 required products and their exact variants using deterministic IDs.
+ * Never creates duplicates and never overwrites existing prices or stock balances.
+ */
+export async function seedStandardVariantCatalog(
+  actor: ActorContext
+): Promise<{ productsAdded: number; variantsAdded: number; skipped: number }> {
+  let productsAdded = 0;
+  let variantsAdded = 0;
+  let skipped = 0;
+
+  try {
+    const existingProdsSnap = await getDocs(
+      query(collection(db, 'products'), where('businessId', '==', BUSINESS_ID), limit(500))
+    );
+    const existingVarsSnap = await getDocs(
+      query(collection(db, 'product_variants'), where('businessId', '==', BUSINESS_ID), limit(500))
+    );
+    const existingCatsSnap = await getDocs(
+      query(collection(db, 'categories'), where('businessId', '==', BUSINESS_ID), limit(100))
+    );
+
+    const existingProdIds = new Set(existingProdsSnap.docs.map((d) => d.id));
+    const existingProdNames = new Map<string, string>();
+    existingProdsSnap.docs.forEach((d) => {
+      const name = String(d.data().name || '').trim().toLowerCase();
+      if (name) existingProdNames.set(name, d.id);
+    });
+    const existingVarIds = new Set(existingVarsSnap.docs.map((d) => d.id));
+    const existingSkus = new Set(
+      existingVarsSnap.docs.map((d) => String(d.data().sku || '').trim().toUpperCase())
+    );
+    const existingCatNames = new Map<string, string>();
+    existingCatsSnap.docs.forEach((d) => {
+      existingCatNames.set(String(d.data().name || '').trim().toLowerCase(), d.id);
+    });
+
+    const batch = writeBatch(db);
+    let writeCount = 0;
+
+    // Seed needed categories
+    const catNames = Array.from(new Set(STANDARD_SPICE_CATALOG.map((p) => p.categoryName)));
+    for (const cName of catNames) {
+      const key = cName.toLowerCase();
+      if (!existingCatNames.has(key)) {
+        const catId = sanitizeDocId(`cat_${key.replace(/[^a-z0-9]+/g, '_')}`);
+        batch.set(doc(db, 'categories', catId), {
+          businessId: BUSINESS_ID,
+          name: cName,
+          description: `${cName} master category`,
+          active: true,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        existingCatNames.set(key, catId);
+        writeCount++;
+      }
+    }
+
+    for (const p of STANDARD_SPICE_CATALOG) {
+      const existingByName = existingProdNames.get(p.name.toLowerCase());
+      const resolvedProdId = existingProdIds.has(p.id) ? p.id : existingByName || p.id;
+      const catId = existingCatNames.get(p.categoryName.toLowerCase()) || '';
+
+      if (!existingProdIds.has(resolvedProdId) && !existingByName) {
+        batch.set(doc(db, 'products', resolvedProdId), {
+          businessId: BUSINESS_ID,
+          productCode: p.productCode,
+          name: p.name,
+          categoryId: catId,
+          categoryName: p.categoryName,
+          barcode: '',
+          hsnCode: p.hsnCode,
+          unit: p.unit,
+          purchasePrice: 0,
+          sellingPrice: 0,
+          gstRate: p.gstRate,
+          taxInclusive: false,
+          openingStock: 0,
+          purchasedQty: 0,
+          soldQty: 0,
+          salesReturnedQty: 0,
+          purchaseReturnedQty: 0,
+          adjustmentQty: 0,
+          currentStock: 0,
+          minStockLevel: 0,
+          active: true,
+          hasVariants: true,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        existingProdIds.add(resolvedProdId);
+        productsAdded++;
+        writeCount++;
+      }
+
+      for (const v of p.variants) {
+        if (existingVarIds.has(v.id) || existingSkus.has(v.sku.toUpperCase())) {
+          skipped++;
+          continue;
+        }
+        batch.set(doc(db, 'product_variants', v.id), {
+          businessId: BUSINESS_ID,
+          productId: resolvedProdId,
+          productName: p.name,
+          sku: v.sku,
+          variantName: v.variantName,
+          variantType: v.variantType,
+          sizeValue: v.sizeValue,
+          displayUnit: v.displayUnit,
+          baseUnit: v.baseUnit,
+          rateUnit: v.rateUnit,
+          weightInGrams: v.weightInGrams,
+          isLoose: v.isLoose,
+          priceLocked: v.priceLocked,
+          purchasePrice: 0,
+          sellingPrice: v.sellingPrice,
+          openingStock: 0,
+          purchasedQty: 0,
+          soldQty: 0,
+          salesReturnedQty: 0,
+          purchaseReturnedQty: 0,
+          adjustmentQty: 0,
+          currentStock: 0,
+          minStockLevel: 0,
+          active: true,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        existingVarIds.add(v.id);
+        existingSkus.add(v.sku.toUpperCase());
+        variantsAdded++;
+        writeCount++;
+      }
+    }
+
+    if (writeCount > 0) {
+      batch.set(doc(db, 'audit_logs', makeId('audit')), {
+        businessId: BUSINESS_ID,
+        actorUid: actor.uid,
+        actorEmail: clipNonEmpty(actor.email, 150, 'unknown'),
+        actorRole: clipNonEmpty(actor.role, 24, 'admin'),
+        action: 'SEED_STANDARD_CATALOG',
+        entityType: 'product_variant',
+        entityId: 'standard_12',
+        summary: clipNonEmpty(
+          `Loaded standard catalog: ${productsAdded} products, ${variantsAdded} variants (${skipped} already present)`,
+          400,
+          'Loaded standard catalog'
+        ),
+        createdAt: serverTimestamp(),
+      });
+      await batch.commit();
+    }
+
+    return { productsAdded, variantsAdded, skipped };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'product_variants');
+  }
 }
 
 // --- Customers & Suppliers ---
@@ -695,6 +1100,8 @@ export async function saveSupplier(
 // --- Atomic Purchase Transaction ---
 export interface PurchaseLineDraft {
   productId: string;
+  variantId?: string;
+  billingUnit?: VariantDisplayUnit;
   quantity: number;
   rate: number;
   discountPercent: number;
@@ -753,16 +1160,42 @@ export async function recordPurchaseTransaction(
         productMap.set(snap.id, { id: snap.id, ...(snap.data() as Omit<ProductRecord, 'id'>) });
       }
 
+      const uniqueVariantIds = Array.from(
+        new Set(input.items.map((i) => i.variantId).filter((v): v is string => Boolean(v)))
+      );
+      const variantSnaps = await Promise.all(
+        uniqueVariantIds.map((vid) => tx.get(doc(db, 'product_variants', vid)))
+      );
+      const variantMap = new Map<string, ProductVariantRecord>();
+      for (const snap of variantSnaps) {
+        if (!snap.exists()) {
+          throw new Error(`Product variant ${snap.id} does not exist.`);
+        }
+        variantMap.set(snap.id, { id: snap.id, ...(snap.data() as Omit<ProductVariantRecord, 'id'>) });
+      }
+
       // 2. Calculations
       const computedItems: PurchaseItemRecord[] = [];
       const lineCalcs = [];
       const qtyByProduct = new Map<string, number>();
+      const qtyByVariant = new Map<string, number>();
 
       for (const line of input.items) {
         if (line.quantity <= 0) throw new Error('Quantity must be greater than zero.');
         const prod = productMap.get(line.productId)!;
+        const variant = line.variantId ? variantMap.get(line.variantId) : undefined;
+        const billingUnit = line.billingUnit || variant?.displayUnit;
+        const resolved = variant
+          ? resolveVariantQuantities({
+              quantity: line.quantity,
+              billingUnit: billingUnit || variant.displayUnit,
+              baseUnit: variant.baseUnit,
+              rateUnit: variant.rateUnit,
+            })
+          : { baseQty: round2(line.quantity), rateQty: round2(line.quantity) };
+
         const calc = calculateLineItemGst({
-          quantity: line.quantity,
+          quantity: resolved.rateQty,
           rate: line.rate,
           discountPercent: line.discountPercent,
           gstRate: line.gstRate,
@@ -770,13 +1203,13 @@ export async function recordPurchaseTransaction(
           supplyType: input.supplyType,
         });
         lineCalcs.push(calc);
-        computedItems.push({
+        const itemDoc: PurchaseItemRecord = {
           businessId: BUSINESS_ID,
           purchaseId,
           productId: prod.id,
           productName: prod.name,
           hsnCode: prod.hsnCode,
-          unit: prod.unit,
+          unit: variant ? (billingUnit || variant.displayUnit) : prod.unit,
           quantity: round2(line.quantity),
           rate: round2(line.rate),
           discountPercent: round2(line.discountPercent),
@@ -787,8 +1220,19 @@ export async function recordPurchaseTransaction(
           sgstAmount: calc.sgstAmount,
           igstAmount: calc.igstAmount,
           totalAmount: calc.totalAmount,
-        });
-        qtyByProduct.set(prod.id, round2((qtyByProduct.get(prod.id) || 0) + line.quantity));
+        };
+        if (variant) {
+          itemDoc.variantId = variant.id;
+          itemDoc.variantName = variant.variantName;
+          itemDoc.sku = variant.sku;
+          itemDoc.baseUnit = variant.baseUnit;
+          itemDoc.billingUnit = billingUnit || variant.displayUnit;
+          itemDoc.baseQty = resolved.baseQty;
+          qtyByVariant.set(variant.id, round2((qtyByVariant.get(variant.id) || 0) + resolved.baseQty));
+        } else {
+          qtyByProduct.set(prod.id, round2((qtyByProduct.get(prod.id) || 0) + resolved.baseQty));
+        }
+        computedItems.push(itemDoc);
       }
 
       const totals = calculateInvoiceTotals(lineCalcs);
@@ -872,6 +1316,36 @@ export async function recordPurchaseTransaction(
         });
       }
 
+      for (const [vid, addQty] of qtyByVariant.entries()) {
+        const variant = variantMap.get(vid)!;
+        const prevStock = variant.currentStock;
+        const newStock = round2(prevStock + addQty);
+        tx.update(doc(db, 'product_variants', vid), {
+          purchasedQty: round2((variant.purchasedQty || 0) + addQty),
+          currentStock: newStock,
+          updatedAt: serverTimestamp(),
+        });
+        tx.set(doc(db, 'stock_movements', makeId('mov')), {
+          businessId: BUSINESS_ID,
+          productId: variant.productId,
+          productName: clipNonEmpty(`${variant.productName} - ${variant.variantName}`, 200, variant.productName),
+          productCode: clipNonEmpty(variant.sku, 40, 'VAR'),
+          variantId: variant.id,
+          variantName: clipNonEmpty(variant.variantName, 100, 'Variant'),
+          unit: variant.baseUnit,
+          movementType: 'purchase',
+          quantityDelta: addQty,
+          previousStock: prevStock,
+          newStock,
+          referenceType: 'purchase',
+          referenceId: purchaseId,
+          referenceNumber: purchaseNumber,
+          reason: `Purchase from ${supplier.name} (Bill ${input.supplierInvoiceNo.trim()})`,
+          createdBy: actor.uid,
+          createdAt: serverTimestamp(),
+        });
+      }
+
       tx.update(supRef, {
         totalPurchases: round2((supplier.totalPurchases || 0) + totals.grandTotal),
         outstandingBalance: round2((supplier.outstandingBalance || 0) + balanceDue),
@@ -921,6 +1395,8 @@ export async function recordPurchaseTransaction(
 // --- Atomic Sale & GST Tax Invoice Transaction ---
 export interface SaleLineDraft {
   productId: string;
+  variantId?: string;
+  billingUnit?: VariantDisplayUnit;
   quantity: number;
   rate: number;
   discountPercent: number;
@@ -993,8 +1469,23 @@ export async function recordSaleTransaction(
         productMap.set(snap.id, { id: snap.id, ...(snap.data() as Omit<ProductRecord, 'id'>) });
       }
 
+      const uniqueVariantIds = Array.from(
+        new Set(input.items.map((i) => i.variantId).filter((v): v is string => Boolean(v)))
+      );
+      const variantSnaps = await Promise.all(
+        uniqueVariantIds.map((vid) => tx.get(doc(db, 'product_variants', vid)))
+      );
+      const variantMap = new Map<string, ProductVariantRecord>();
+      for (const snap of variantSnaps) {
+        if (!snap.exists()) {
+          throw new Error(`Product variant ${snap.id} not found.`);
+        }
+        variantMap.set(snap.id, { id: snap.id, ...(snap.data() as Omit<ProductVariantRecord, 'id'>) });
+      }
+
       // 2. Validate stock & compute GST lines
       const qtyByProduct = new Map<string, number>();
+      const qtyByVariant = new Map<string, number>();
       const computedItems: SaleItemRecord[] = [];
       const lineCalcs = [];
       let costTotal = 0;
@@ -1007,36 +1498,69 @@ export async function recordSaleTransaction(
         if (!prod.active) {
           throw new Error(`Product "${prod.name}" is inactive and cannot be billed.`);
         }
-        const prevAggQty = qtyByProduct.get(prod.id) || 0;
-        const totalRequestedForProd = round2(prevAggQty + line.quantity);
-        if (totalRequestedForProd > prod.currentStock && !(input.adminOverrideUsed && actor.role === 'admin')) {
-          throw new Error(
-            `Insufficient stock for "${prod.name}". Available: ${prod.currentStock} ${prod.unit}, Requested: ${totalRequestedForProd} ${prod.unit}.`
-          );
+        const variant = line.variantId ? variantMap.get(line.variantId) : undefined;
+        if (variant && !variant.active) {
+          throw new Error(`Variant "${prod.name} - ${variant.variantName}" is inactive and cannot be billed.`);
         }
-        qtyByProduct.set(prod.id, totalRequestedForProd);
+
+        const billingUnit = line.billingUnit || variant?.displayUnit;
+        const resolved = variant
+          ? resolveVariantQuantities({
+              quantity: line.quantity,
+              billingUnit: billingUnit || variant.displayUnit,
+              baseUnit: variant.baseUnit,
+              rateUnit: variant.rateUnit,
+            })
+          : { baseQty: round2(line.quantity), rateQty: round2(line.quantity) };
+
+        if (variant) {
+          const prevAgg = qtyByVariant.get(variant.id) || 0;
+          const totalReq = round2(prevAgg + resolved.baseQty);
+          if (totalReq > variant.currentStock && !(input.adminOverrideUsed && actor.role === 'admin')) {
+            throw new Error(
+              `Insufficient stock for "${prod.name} (${variant.variantName})". Available: ${variant.currentStock} ${variant.baseUnit}, Requested: ${totalReq} ${variant.baseUnit}.`
+            );
+          }
+          qtyByVariant.set(variant.id, totalReq);
+        } else {
+          const prevAggQty = qtyByProduct.get(prod.id) || 0;
+          const totalRequestedForProd = round2(prevAggQty + resolved.baseQty);
+          if (totalRequestedForProd > prod.currentStock && !(input.adminOverrideUsed && actor.role === 'admin')) {
+            throw new Error(
+              `Insufficient stock for "${prod.name}". Available: ${prod.currentStock} ${prod.unit}, Requested: ${totalRequestedForProd} ${prod.unit}.`
+            );
+          }
+          qtyByProduct.set(prod.id, totalRequestedForProd);
+        }
+
+        // Enforce fixed selling price for locked variants (e.g. Camphor ₹5 Packet) for non-admins
+        const effectiveRate =
+          variant && variant.priceLocked && actor.role !== 'admin'
+            ? variant.sellingPrice
+            : line.rate;
 
         const calc = calculateLineItemGst({
-          quantity: line.quantity,
-          rate: line.rate,
+          quantity: resolved.rateQty,
+          rate: effectiveRate,
           discountPercent: line.discountPercent,
           gstRate: line.gstRate,
           taxInclusive: input.pricingMode === 'inclusive',
           supplyType: input.supplyType,
         });
         lineCalcs.push(calc);
-        costTotal = round2(costTotal + round2(prod.purchasePrice * line.quantity));
+        const unitCost = variant ? variant.purchasePrice : prod.purchasePrice;
+        costTotal = round2(costTotal + round2(unitCost * resolved.rateQty));
 
-        computedItems.push({
+        const saleItemDoc: SaleItemRecord = {
           businessId: BUSINESS_ID,
           saleId,
           productId: prod.id,
-          productName: prod.name,
+          productName: variant ? `${prod.name} (${variant.variantName})` : prod.name,
           hsnCode: prod.hsnCode,
-          unit: prod.unit,
+          unit: variant ? (billingUnit || variant.displayUnit) : prod.unit,
           quantity: round2(line.quantity),
-          rate: round2(line.rate),
-          purchaseCost: round2(prod.purchasePrice),
+          rate: round2(effectiveRate),
+          purchaseCost: round2(unitCost),
           discountPercent: round2(line.discountPercent),
           discountAmount: calc.discountAmount,
           taxableValue: calc.taxableValue,
@@ -1045,14 +1569,20 @@ export async function recordSaleTransaction(
           sgstAmount: calc.sgstAmount,
           igstAmount: calc.igstAmount,
           totalAmount: calc.totalAmount,
-        });
+        };
+        if (variant) {
+          saleItemDoc.variantId = variant.id;
+          saleItemDoc.variantName = variant.variantName;
+          saleItemDoc.sku = variant.sku;
+          saleItemDoc.baseUnit = variant.baseUnit;
+          saleItemDoc.billingUnit = billingUnit || variant.displayUnit;
+          saleItemDoc.baseQty = resolved.baseQty;
+        }
+        computedItems.push(saleItemDoc);
       }
 
       const totals = calculateInvoiceTotals(lineCalcs);
-      const effectivePaid =
-        input.paymentMethod === 'credit'
-          ? round2(Math.min(totals.grandTotal, Math.max(0, input.paidAmount)))
-          : round2(Math.min(totals.grandTotal, Math.max(0, input.paidAmount)));
+      const effectivePaid = round2(Math.min(totals.grandTotal, Math.max(0, input.paidAmount)));
       const balanceDue = round2(Math.max(0, totals.grandTotal - effectivePaid));
       const paymentStatus: PaymentStatus =
         balanceDue <= 0 ? 'paid' : effectivePaid > 0 ? 'partial' : 'unpaid';
@@ -1128,6 +1658,36 @@ export async function recordSaleTransaction(
           productId: pid,
           productName: prod.name,
           productCode: prod.productCode,
+          movementType: 'sale',
+          quantityDelta: -qtyOut,
+          previousStock: prevStock,
+          newStock,
+          referenceType: 'sale',
+          referenceId: saleId,
+          referenceNumber: createdInvoiceNumber,
+          reason: `Tax Invoice ${createdInvoiceNumber}${input.adminOverrideUsed ? ' (Admin Override)' : ''}`,
+          createdBy: actor.uid,
+          createdAt: serverTimestamp(),
+        });
+      }
+
+      for (const [vid, qtyOut] of qtyByVariant.entries()) {
+        const variant = variantMap.get(vid)!;
+        const prevStock = variant.currentStock;
+        const newStock = round2(prevStock - qtyOut);
+        tx.update(doc(db, 'product_variants', vid), {
+          soldQty: round2((variant.soldQty || 0) + qtyOut),
+          currentStock: newStock,
+          updatedAt: serverTimestamp(),
+        });
+        tx.set(doc(db, 'stock_movements', makeId('mov')), {
+          businessId: BUSINESS_ID,
+          productId: variant.productId,
+          productName: clipNonEmpty(`${variant.productName} - ${variant.variantName}`, 200, variant.productName),
+          productCode: clipNonEmpty(variant.sku, 40, 'VAR'),
+          variantId: variant.id,
+          variantName: clipNonEmpty(variant.variantName, 100, 'Variant'),
+          unit: variant.baseUnit,
           movementType: 'sale',
           quantityDelta: -qtyOut,
           previousStock: prevStock,
@@ -1259,7 +1819,7 @@ export async function cancelSaleInvoiceTransaction(
       const custSnap = custRef ? await tx.get(custRef) : null;
       const customer = custSnap?.exists() ? (custSnap.data() as CustomerRecord) : null;
 
-      const uniquePids = Array.from(new Set(items.map((i) => i.productId)));
+      const uniquePids = Array.from(new Set(items.filter((i) => !i.variantId).map((i) => i.productId)));
       const prodSnaps = await Promise.all(uniquePids.map((pid) => tx.get(doc(db, 'products', pid))));
       const prodMap = new Map<string, ProductRecord>();
       for (const s of prodSnaps) {
@@ -1268,12 +1828,29 @@ export async function cancelSaleInvoiceTransaction(
         }
       }
 
+      const uniqueVids = Array.from(
+        new Set(items.map((i) => i.variantId).filter((v): v is string => Boolean(v)))
+      );
+      const varSnaps = await Promise.all(uniqueVids.map((vid) => tx.get(doc(db, 'product_variants', vid))));
+      const varMap = new Map<string, ProductVariantRecord>();
+      for (const s of varSnaps) {
+        if (s.exists()) {
+          varMap.set(s.id, { id: s.id, ...(s.data() as Omit<ProductVariantRecord, 'id'>) });
+        }
+      }
+
       const qtyRestoreByProd = new Map<string, number>();
+      const qtyRestoreByVar = new Map<string, number>();
       for (const item of items) {
-        qtyRestoreByProd.set(
-          item.productId,
-          round2((qtyRestoreByProd.get(item.productId) || 0) + item.quantity)
-        );
+        if (item.variantId) {
+          const qty = item.baseQty ?? item.quantity;
+          qtyRestoreByVar.set(item.variantId, round2((qtyRestoreByVar.get(item.variantId) || 0) + qty));
+        } else {
+          qtyRestoreByProd.set(
+            item.productId,
+            round2((qtyRestoreByProd.get(item.productId) || 0) + item.quantity)
+          );
+        }
       }
 
       tx.update(saleRef, {
@@ -1297,6 +1874,37 @@ export async function cancelSaleInvoiceTransaction(
           productId: pid,
           productName: prod.name,
           productCode: prod.productCode,
+          movementType: 'sale_cancel',
+          quantityDelta: qty,
+          previousStock: prev,
+          newStock: next,
+          referenceType: 'sale_cancel',
+          referenceId: saleId,
+          referenceNumber: sale.invoiceNumber,
+          reason: `Invoice ${sale.invoiceNumber} cancelled: ${reason.trim()}`,
+          createdBy: actor.uid,
+          createdAt: serverTimestamp(),
+        });
+      }
+
+      for (const [vid, qty] of qtyRestoreByVar.entries()) {
+        const variant = varMap.get(vid);
+        if (!variant) continue;
+        const prev = variant.currentStock;
+        const next = round2(prev + qty);
+        tx.update(doc(db, 'product_variants', vid), {
+          soldQty: round2(Math.max(0, (variant.soldQty || 0) - qty)),
+          currentStock: next,
+          updatedAt: serverTimestamp(),
+        });
+        tx.set(doc(db, 'stock_movements', makeId('mov')), {
+          businessId: BUSINESS_ID,
+          productId: variant.productId,
+          productName: clipNonEmpty(`${variant.productName} - ${variant.variantName}`, 200, variant.productName),
+          productCode: clipNonEmpty(variant.sku, 40, 'VAR'),
+          variantId: variant.id,
+          variantName: clipNonEmpty(variant.variantName, 100, 'Variant'),
+          unit: variant.baseUnit,
           movementType: 'sale_cancel',
           quantityDelta: qty,
           previousStock: prev,
@@ -1342,7 +1950,16 @@ export async function recordSalesReturnTransaction(
     saleId: string;
     returnDate: string;
     reason: string;
-    items: { productId: string; productName: string; quantity: number; rate: number; gstRate: number }[];
+    items: {
+      productId: string;
+      productName: string;
+      variantId?: string;
+      variantName?: string;
+      baseQty?: number;
+      quantity: number;
+      rate: number;
+      gstRate: number;
+    }[];
   },
   actor: ActorContext
 ): Promise<{ returnId: string; creditNoteNumber: string }> {
@@ -1380,7 +1997,7 @@ export async function recordSalesReturnTransaction(
       const custSnap = custRef ? await tx.get(custRef) : null;
       const customer = custSnap?.exists() ? (custSnap.data() as CustomerRecord) : null;
 
-      const uniquePids = Array.from(new Set(validItems.map((i) => i.productId)));
+      const uniquePids = Array.from(new Set(validItems.filter((i) => !i.variantId).map((i) => i.productId)));
       const prodSnaps = await Promise.all(uniquePids.map((pid) => tx.get(doc(db, 'products', pid))));
       const prodMap = new Map<string, ProductRecord>();
       for (const s of prodSnaps) {
@@ -1388,9 +2005,20 @@ export async function recordSalesReturnTransaction(
         prodMap.set(s.id, { id: s.id, ...(s.data() as Omit<ProductRecord, 'id'>) });
       }
 
+      const uniqueVids = Array.from(
+        new Set(validItems.map((i) => i.variantId).filter((v): v is string => Boolean(v)))
+      );
+      const varSnaps = await Promise.all(uniqueVids.map((vid) => tx.get(doc(db, 'product_variants', vid))));
+      const varMap = new Map<string, ProductVariantRecord>();
+      for (const s of varSnaps) {
+        if (!s.exists()) throw new Error(`Variant ${s.id} not found.`);
+        varMap.set(s.id, { id: s.id, ...(s.data() as Omit<ProductVariantRecord, 'id'>) });
+      }
+
       const calcs = [];
       const retItems: ReturnItemRecord[] = [];
       const qtyByProd = new Map<string, number>();
+      const qtyByVar = new Map<string, number>();
 
       for (const line of validItems) {
         const calc = calculateLineItemGst({
@@ -1402,7 +2030,7 @@ export async function recordSalesReturnTransaction(
           supplyType: sale.supplyType,
         });
         calcs.push(calc);
-        retItems.push({
+        const rItem: ReturnItemRecord = {
           businessId: BUSINESS_ID,
           returnId,
           productId: line.productId,
@@ -1412,8 +2040,17 @@ export async function recordSalesReturnTransaction(
           gstRate: round2(line.gstRate),
           taxableValue: calc.taxableValue,
           totalAmount: calc.totalAmount,
-        });
-        qtyByProd.set(line.productId, round2((qtyByProd.get(line.productId) || 0) + line.quantity));
+        };
+        if (line.variantId) {
+          const baseQty = round2(line.baseQty ?? line.quantity);
+          rItem.variantId = line.variantId;
+          rItem.variantName = clip(line.variantName, 100);
+          rItem.baseQty = baseQty;
+          qtyByVar.set(line.variantId, round2((qtyByVar.get(line.variantId) || 0) + baseQty));
+        } else {
+          qtyByProd.set(line.productId, round2((qtyByProd.get(line.productId) || 0) + line.quantity));
+        }
+        retItems.push(rItem);
       }
 
       const totals = calculateInvoiceTotals(calcs);
@@ -1511,6 +2148,36 @@ export async function recordSalesReturnTransaction(
         });
       }
 
+      for (const [vid, qtyIn] of qtyByVar.entries()) {
+        const variant = varMap.get(vid)!;
+        const prev = variant.currentStock;
+        const next = round2(prev + qtyIn);
+        tx.update(doc(db, 'product_variants', vid), {
+          salesReturnedQty: round2((variant.salesReturnedQty || 0) + qtyIn),
+          currentStock: next,
+          updatedAt: serverTimestamp(),
+        });
+        tx.set(doc(db, 'stock_movements', makeId('mov')), {
+          businessId: BUSINESS_ID,
+          productId: variant.productId,
+          productName: clipNonEmpty(`${variant.productName} - ${variant.variantName}`, 200, variant.productName),
+          productCode: clipNonEmpty(variant.sku, 40, 'VAR'),
+          variantId: variant.id,
+          variantName: clipNonEmpty(variant.variantName, 100, 'Variant'),
+          unit: variant.baseUnit,
+          movementType: 'sales_return',
+          quantityDelta: qtyIn,
+          previousStock: prev,
+          newStock: next,
+          referenceType: 'sales_return',
+          referenceId: returnId,
+          referenceNumber: returnNumber,
+          reason: `Sales Return ${returnNumber} / ${noteNumber} (${sale.invoiceNumber})`,
+          createdBy: actor.uid,
+          createdAt: serverTimestamp(),
+        });
+      }
+
       if (custRef && customer) {
         tx.update(custRef, {
           pendingBalance: round2((customer.pendingBalance || 0) - totals.grandTotal),
@@ -1544,7 +2211,16 @@ export async function recordPurchaseReturnTransaction(
     purchaseId: string;
     returnDate: string;
     reason: string;
-    items: { productId: string; productName: string; quantity: number; rate: number; gstRate: number }[];
+    items: {
+      productId: string;
+      productName: string;
+      variantId?: string;
+      variantName?: string;
+      baseQty?: number;
+      quantity: number;
+      rate: number;
+      gstRate: number;
+    }[];
   },
   actor: ActorContext
 ): Promise<{ returnId: string; debitNoteNumber: string }> {
@@ -1581,7 +2257,7 @@ export async function recordPurchaseReturnTransaction(
       const supSnap = await tx.get(supRef);
       const supplier = supSnap.exists() ? (supSnap.data() as SupplierRecord) : null;
 
-      const uniquePids = Array.from(new Set(validItems.map((i) => i.productId)));
+      const uniquePids = Array.from(new Set(validItems.filter((i) => !i.variantId).map((i) => i.productId)));
       const prodSnaps = await Promise.all(uniquePids.map((pid) => tx.get(doc(db, 'products', pid))));
       const prodMap = new Map<string, ProductRecord>();
       for (const s of prodSnaps) {
@@ -1589,17 +2265,40 @@ export async function recordPurchaseReturnTransaction(
         prodMap.set(s.id, { id: s.id, ...(s.data() as Omit<ProductRecord, 'id'>) });
       }
 
+      const uniqueVids = Array.from(
+        new Set(validItems.map((i) => i.variantId).filter((v): v is string => Boolean(v)))
+      );
+      const varSnaps = await Promise.all(uniqueVids.map((vid) => tx.get(doc(db, 'product_variants', vid))));
+      const varMap = new Map<string, ProductVariantRecord>();
+      for (const s of varSnaps) {
+        if (!s.exists()) throw new Error(`Variant ${s.id} not found.`);
+        varMap.set(s.id, { id: s.id, ...(s.data() as Omit<ProductVariantRecord, 'id'>) });
+      }
+
       const calcs = [];
       const retItems: ReturnItemRecord[] = [];
       const qtyByProd = new Map<string, number>();
+      const qtyByVar = new Map<string, number>();
 
       for (const line of validItems) {
-        const prod = prodMap.get(line.productId)!;
-        const aggQty = round2((qtyByProd.get(line.productId) || 0) + line.quantity);
-        if (aggQty > prod.currentStock) {
-          throw new Error(`Cannot return ${aggQty} of "${prod.name}". Available stock is ${prod.currentStock}.`);
+        if (line.variantId) {
+          const variant = varMap.get(line.variantId)!;
+          const baseQty = round2(line.baseQty ?? line.quantity);
+          const agg = round2((qtyByVar.get(line.variantId) || 0) + baseQty);
+          if (agg > variant.currentStock) {
+            throw new Error(
+              `Cannot return ${agg} ${variant.baseUnit} of "${variant.productName} (${variant.variantName})". Available stock is ${variant.currentStock} ${variant.baseUnit}.`
+            );
+          }
+          qtyByVar.set(line.variantId, agg);
+        } else {
+          const prod = prodMap.get(line.productId)!;
+          const aggQty = round2((qtyByProd.get(line.productId) || 0) + line.quantity);
+          if (aggQty > prod.currentStock) {
+            throw new Error(`Cannot return ${aggQty} of "${prod.name}". Available stock is ${prod.currentStock}.`);
+          }
+          qtyByProd.set(line.productId, aggQty);
         }
-        qtyByProd.set(line.productId, aggQty);
 
         const calc = calculateLineItemGst({
           quantity: line.quantity,
@@ -1610,7 +2309,7 @@ export async function recordPurchaseReturnTransaction(
           supplyType: purchase.supplyType,
         });
         calcs.push(calc);
-        retItems.push({
+        const rItem: ReturnItemRecord = {
           businessId: BUSINESS_ID,
           returnId,
           productId: line.productId,
@@ -1620,7 +2319,13 @@ export async function recordPurchaseReturnTransaction(
           gstRate: round2(line.gstRate),
           taxableValue: calc.taxableValue,
           totalAmount: calc.totalAmount,
-        });
+        };
+        if (line.variantId) {
+          rItem.variantId = line.variantId;
+          rItem.variantName = clip(line.variantName, 100);
+          rItem.baseQty = round2(line.baseQty ?? line.quantity);
+        }
+        retItems.push(rItem);
       }
 
       const totals = calculateInvoiceTotals(calcs);
@@ -1704,6 +2409,36 @@ export async function recordPurchaseReturnTransaction(
           productId: pid,
           productName: prod.name,
           productCode: prod.productCode,
+          movementType: 'purchase_return',
+          quantityDelta: -qtyOut,
+          previousStock: prev,
+          newStock: next,
+          referenceType: 'purchase_return',
+          referenceId: returnId,
+          referenceNumber: returnNumber,
+          reason: `Purchase Return ${returnNumber} / ${noteNumber}`,
+          createdBy: actor.uid,
+          createdAt: serverTimestamp(),
+        });
+      }
+
+      for (const [vid, qtyOut] of qtyByVar.entries()) {
+        const variant = varMap.get(vid)!;
+        const prev = variant.currentStock;
+        const next = round2(prev - qtyOut);
+        tx.update(doc(db, 'product_variants', vid), {
+          purchaseReturnedQty: round2((variant.purchaseReturnedQty || 0) + qtyOut),
+          currentStock: next,
+          updatedAt: serverTimestamp(),
+        });
+        tx.set(doc(db, 'stock_movements', makeId('mov')), {
+          businessId: BUSINESS_ID,
+          productId: variant.productId,
+          productName: clipNonEmpty(`${variant.productName} - ${variant.variantName}`, 200, variant.productName),
+          productCode: clipNonEmpty(variant.sku, 40, 'VAR'),
+          variantId: variant.id,
+          variantName: clipNonEmpty(variant.variantName, 100, 'Variant'),
+          unit: variant.baseUnit,
           movementType: 'purchase_return',
           quantityDelta: -qtyOut,
           previousStock: prev,
@@ -1810,6 +2545,81 @@ export async function recordStockAdjustmentTransaction(
   } catch (error) {
     if (error instanceof Error && !error.message.includes('permission')) throw error;
     handleFirestoreError(error, OperationType.UPDATE, `products/${input.productId}`);
+  }
+}
+
+export async function recordVariantStockAdjustmentTransaction(
+  input: {
+    variantId: string;
+    mode: 'adjustment' | 'verification';
+    quantityDelta?: number;
+    physicalCount?: number;
+    reason: string;
+  },
+  actor: ActorContext
+): Promise<void> {
+  if (actor.role !== 'admin') {
+    throw new Error('Only administrators can perform stock adjustments or physical stock verifications.');
+  }
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const varRef = doc(db, 'product_variants', input.variantId);
+      const snap = await tx.get(varRef);
+      if (!snap.exists()) throw new Error('Product variant not found.');
+      const variant = snap.data() as ProductVariantRecord;
+      const prev = variant.currentStock;
+      const delta =
+        input.mode === 'verification'
+          ? round2((input.physicalCount ?? prev) - prev)
+          : round2(input.quantityDelta ?? 0);
+      const next = round2(prev + delta);
+
+      tx.update(varRef, {
+        adjustmentQty: round2((variant.adjustmentQty || 0) + delta),
+        currentStock: next,
+        updatedAt: serverTimestamp(),
+      });
+
+      tx.set(doc(db, 'stock_movements', makeId('mov')), {
+        businessId: BUSINESS_ID,
+        productId: variant.productId,
+        productName: clipNonEmpty(`${variant.productName} - ${variant.variantName}`, 200, variant.productName),
+        productCode: clipNonEmpty(variant.sku, 40, 'VAR'),
+        variantId: input.variantId,
+        variantName: clipNonEmpty(variant.variantName, 100, 'Variant'),
+        unit: variant.baseUnit,
+        movementType: input.mode,
+        quantityDelta: delta,
+        previousStock: prev,
+        newStock: next,
+        referenceType: input.mode,
+        referenceId: input.variantId,
+        referenceNumber: clip(variant.sku, 80),
+        reason: input.reason.trim() || (input.mode === 'verification' ? 'Physical stock verification' : 'Manual stock adjustment'),
+        createdBy: actor.uid,
+        createdAt: serverTimestamp(),
+      });
+
+      tx.set(doc(db, 'audit_logs', makeId('audit')), {
+        businessId: BUSINESS_ID,
+        actorUid: actor.uid,
+        actorEmail: actor.email,
+        actorRole: actor.role,
+        action: input.mode === 'verification' ? 'PHYSICAL_VARIANT_VERIFY' : 'VARIANT_STOCK_ADJUSTMENT',
+        entityType: 'product_variant',
+        entityId: input.variantId,
+        summary: clipNonEmpty(
+          `${input.mode === 'verification' ? 'Verified' : 'Adjusted'} ${variant.productName} (${variant.variantName}): ${prev} -> ${next} ${variant.baseUnit}`,
+          400,
+          'Adjusted variant stock'
+        ),
+        createdAt: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    if (error instanceof Error && !error.message.includes('permission')) throw error;
+    handleFirestoreError(error, OperationType.UPDATE, `product_variants/${input.variantId}`);
   }
 }
 
@@ -1991,6 +2801,7 @@ export interface DatabaseBackupPayload {
   businessConfig: BusinessConfig | null;
   categories: CategoryRecord[];
   products: ProductRecord[];
+  productVariants?: ProductVariantRecord[];
   customers: CustomerRecord[];
   suppliers: SupplierRecord[];
   expenses: ExpenseRecord[];
@@ -2024,6 +2835,7 @@ export async function exportDatabaseBackup(actor: ActorContext): Promise<Databas
     businessConfig: bizSnap.exists() ? (bizSnap.data() as BusinessConfig) : null,
     categories: await fetchCol<CategoryRecord>('categories'),
     products: await fetchCol<ProductRecord>('products'),
+    productVariants: await fetchCol<ProductVariantRecord>('product_variants'),
     customers: await fetchCol<CustomerRecord>('customers'),
     suppliers: await fetchCol<SupplierRecord>('suppliers'),
     expenses: await fetchCol<ExpenseRecord>('expenses'),
@@ -2066,47 +2878,182 @@ export async function restoreDatabaseBackup(
   const writeOps: { col: string; id: string; data: Record<string, unknown> }[] = [];
 
   if (payload.businessConfig) {
-    const { updatedAt: _u, ...rest } = payload.businessConfig;
+    const c = payload.businessConfig;
     writeOps.push({
       col: 'businesses',
       id: BUSINESS_ID,
-      data: { ...rest, businessId: BUSINESS_ID, updatedAt: serverTimestamp() },
+      data: {
+        businessId: BUSINESS_ID,
+        businessName: clipNonEmpty(c.businessName, 150, 'JP Traders'),
+        country: clipNonEmpty(c.country, 64, 'India'),
+        registrationState: clipNonEmpty(c.registrationState, 80, 'Andhra Pradesh'),
+        gstRegistrationType: clipNonEmpty(c.gstRegistrationType, 80, 'Regular GST Registration'),
+        gstStateCode: safeStateCode(c.gstStateCode),
+        currency: clipNonEmpty(c.currency, 8, 'INR'),
+        currencySymbol: clipNonEmpty(c.currencySymbol, 4, '₹'),
+        billingType: clipNonEmpty(c.billingType, 64, 'GST Tax Invoice'),
+        gstin: clip(c.gstin, 15).toUpperCase(),
+        address: clip(c.address, 500),
+        phone: clip(c.phone, 30),
+        email: clip(c.email, 120),
+        logoDataUrl: String(c.logoDataUrl ?? '').slice(0, 200000),
+        bankName: clip(c.bankName, 120),
+        bankAccountNo: clip(c.bankAccountNo, 40),
+        bankIfsc: clip(c.bankIfsc, 20).toUpperCase(),
+        bankBranch: clip(c.bankBranch, 120),
+        invoiceSignatureText: clip(c.invoiceSignatureText, 120),
+        financialYear: clipNonEmpty(c.financialYear, 16, '2026-27'),
+        invoiceSeriesPrefix: clipNonEmpty(c.invoiceSeriesPrefix, 30, 'JPT/26-27/'),
+        nextInvoiceNumber: safeInt(c.nextInvoiceNumber, 1),
+        nextPurchaseNumber: safeInt(c.nextPurchaseNumber, 1),
+        nextCreditNoteNumber: safeInt(c.nextCreditNoteNumber, 1),
+        nextDebitNoteNumber: safeInt(c.nextDebitNoteNumber, 1),
+        nextReturnNumber: safeInt(c.nextReturnNumber, 1),
+        updatedAt: serverTimestamp(),
+      },
     });
   }
 
   for (const cat of payload.categories || []) {
-    const { id, createdAt: _c, updatedAt: _u, ...rest } = cat;
+    const id = sanitizeDocId(cat.id);
+    const existing = await getDoc(doc(db, 'categories', id));
+    const createdAt = existing.exists() ? existing.data().createdAt : serverTimestamp();
     writeOps.push({
       col: 'categories',
-      id: sanitizeDocId(id),
-      data: { ...rest, businessId: BUSINESS_ID, createdAt: serverTimestamp(), updatedAt: serverTimestamp() },
+      id,
+      data: {
+        businessId: BUSINESS_ID,
+        name: clipNonEmpty(cat.name, 100, 'General'),
+        description: clip(cat.description, 300),
+        active: Boolean(cat.active ?? true),
+        createdAt,
+        updatedAt: serverTimestamp(),
+      },
     });
   }
 
   for (const prod of payload.products || []) {
-    const { id, createdAt: _c, updatedAt: _u, ...rest } = prod;
+    const id = sanitizeDocId(prod.id);
+    const existing = await getDoc(doc(db, 'products', id));
+    const createdAt = existing.exists() ? existing.data().createdAt : serverTimestamp();
     writeOps.push({
       col: 'products',
-      id: sanitizeDocId(id),
-      data: { ...rest, businessId: BUSINESS_ID, createdAt: serverTimestamp(), updatedAt: serverTimestamp() },
+      id,
+      data: {
+        businessId: BUSINESS_ID,
+        productCode: clipNonEmpty(prod.productCode, 40, id.slice(0, 40)),
+        name: clipNonEmpty(prod.name, 200, 'Unnamed Product'),
+        categoryId: clip(prod.categoryId, 128),
+        categoryName: clipNonEmpty(prod.categoryName, 100, 'General'),
+        barcode: clip(prod.barcode, 64),
+        hsnCode: clipNonEmpty(prod.hsnCode, 16, '0000'),
+        unit: clipNonEmpty(prod.unit, 24, 'PCS').toUpperCase(),
+        purchasePrice: round2(Math.max(0, Number(prod.purchasePrice) || 0)),
+        sellingPrice: round2(Math.max(0, Number(prod.sellingPrice) || 0)),
+        gstRate: Math.min(28, Math.max(0, Number(prod.gstRate) || 0)),
+        taxInclusive: Boolean(prod.taxInclusive),
+        openingStock: round2(Math.max(0, Number(prod.openingStock) || 0)),
+        purchasedQty: round2(Math.max(0, Number(prod.purchasedQty) || 0)),
+        soldQty: round2(Math.max(0, Number(prod.soldQty) || 0)),
+        salesReturnedQty: round2(Math.max(0, Number(prod.salesReturnedQty) || 0)),
+        purchaseReturnedQty: round2(Math.max(0, Number(prod.purchaseReturnedQty) || 0)),
+        adjustmentQty: round2(Number(prod.adjustmentQty) || 0),
+        currentStock: round2(Number(prod.currentStock) || 0),
+        minStockLevel: round2(Math.max(0, Number(prod.minStockLevel) || 0)),
+        active: Boolean(prod.active ?? true),
+        hasVariants: Boolean(prod.hasVariants),
+        createdAt,
+        updatedAt: serverTimestamp(),
+      },
+    });
+  }
+
+  for (const v of payload.productVariants || []) {
+    const id = sanitizeDocId(v.id);
+    const existing = await getDoc(doc(db, 'product_variants', id));
+    const createdAt = existing.exists() ? existing.data().createdAt : serverTimestamp();
+    writeOps.push({
+      col: 'product_variants',
+      id,
+      data: {
+        businessId: BUSINESS_ID,
+        productId: clipNonEmpty(v.productId, 128, 'prod_unknown'),
+        productName: clipNonEmpty(v.productName, 200, 'Product'),
+        sku: clipNonEmpty(v.sku, 64, id.slice(0, 64)),
+        variantName: clipNonEmpty(v.variantName, 100, 'Variant'),
+        variantType: v.variantType === 'loose' || v.variantType === 'grade' ? v.variantType : 'packet',
+        sizeValue: round2(Math.max(0, Number(v.sizeValue) || 0)),
+        displayUnit: (['g', 'kg', 'mm', 'packet'].includes(v.displayUnit) ? v.displayUnit : 'packet') as VariantDisplayUnit,
+        baseUnit: (['g', 'packet', 'mm'].includes(v.baseUnit) ? v.baseUnit : 'packet') as VariantBaseUnit,
+        rateUnit: (['packet', 'kg', 'g'].includes(v.rateUnit) ? v.rateUnit : 'packet') as VariantRateUnit,
+        weightInGrams: round2(Math.max(0, Number(v.weightInGrams) || 0)),
+        isLoose: Boolean(v.isLoose),
+        priceLocked: Boolean(v.priceLocked),
+        purchasePrice: round2(Math.max(0, Number(v.purchasePrice) || 0)),
+        sellingPrice: round2(Math.max(0, Number(v.sellingPrice) || 0)),
+        openingStock: round2(Math.max(0, Number(v.openingStock) || 0)),
+        purchasedQty: round2(Math.max(0, Number(v.purchasedQty) || 0)),
+        soldQty: round2(Math.max(0, Number(v.soldQty) || 0)),
+        salesReturnedQty: round2(Math.max(0, Number(v.salesReturnedQty) || 0)),
+        purchaseReturnedQty: round2(Math.max(0, Number(v.purchaseReturnedQty) || 0)),
+        adjustmentQty: round2(Number(v.adjustmentQty) || 0),
+        currentStock: round2(Number(v.currentStock) || 0),
+        minStockLevel: round2(Math.max(0, Number(v.minStockLevel) || 0)),
+        active: Boolean(v.active ?? true),
+        createdAt,
+        updatedAt: serverTimestamp(),
+      },
     });
   }
 
   for (const cust of payload.customers || []) {
-    const { id, createdAt: _c, updatedAt: _u, ...rest } = cust;
+    const id = sanitizeDocId(cust.id);
+    const existing = await getDoc(doc(db, 'customers', id));
+    const createdAt = existing.exists() ? existing.data().createdAt : serverTimestamp();
     writeOps.push({
       col: 'customers',
-      id: sanitizeDocId(id),
-      data: { ...rest, businessId: BUSINESS_ID, createdAt: serverTimestamp(), updatedAt: serverTimestamp() },
+      id,
+      data: {
+        businessId: BUSINESS_ID,
+        name: clipNonEmpty(cust.name, 150, 'Customer'),
+        phone: clip(cust.phone, 30),
+        email: clip(cust.email, 150),
+        address: clip(cust.address, 400),
+        gstin: clip(cust.gstin, 15).toUpperCase(),
+        state: clipNonEmpty(cust.state, 80, 'Andhra Pradesh'),
+        stateCode: safeStateCode(cust.stateCode),
+        customerType: cust.customerType === 'registered' ? 'registered' : 'unregistered',
+        totalPurchases: round2(Math.max(0, Number(cust.totalPurchases) || 0)),
+        pendingBalance: round2(Number(cust.pendingBalance) || 0),
+        active: Boolean(cust.active ?? true),
+        createdAt,
+        updatedAt: serverTimestamp(),
+      },
     });
   }
 
   for (const sup of payload.suppliers || []) {
-    const { id, createdAt: _c, updatedAt: _u, ...rest } = sup;
+    const id = sanitizeDocId(sup.id);
+    const existing = await getDoc(doc(db, 'suppliers', id));
+    const createdAt = existing.exists() ? existing.data().createdAt : serverTimestamp();
     writeOps.push({
       col: 'suppliers',
-      id: sanitizeDocId(id),
-      data: { ...rest, businessId: BUSINESS_ID, createdAt: serverTimestamp(), updatedAt: serverTimestamp() },
+      id,
+      data: {
+        businessId: BUSINESS_ID,
+        name: clipNonEmpty(sup.name, 150, 'Supplier'),
+        contactNumber: clip(sup.contactNumber, 30),
+        email: clip(sup.email, 150),
+        address: clip(sup.address, 400),
+        gstin: clip(sup.gstin, 15).toUpperCase(),
+        state: clipNonEmpty(sup.state, 80, 'Andhra Pradesh'),
+        stateCode: safeStateCode(sup.stateCode),
+        totalPurchases: round2(Math.max(0, Number(sup.totalPurchases) || 0)),
+        outstandingBalance: round2(Number(sup.outstandingBalance) || 0),
+        active: Boolean(sup.active ?? true),
+        createdAt,
+        updatedAt: serverTimestamp(),
+      },
     });
   }
 
@@ -2123,12 +3070,12 @@ export async function restoreDatabaseBackup(
   await setDoc(doc(db, 'audit_logs', makeId('audit')), {
     businessId: BUSINESS_ID,
     actorUid: actor.uid,
-    actorEmail: actor.email,
-    actorRole: actor.role,
+    actorEmail: clipNonEmpty(actor.email, 150, 'unknown'),
+    actorRole: clipNonEmpty(actor.role, 24, 'admin'),
     action: 'RESTORE_BACKUP',
     entityType: 'backup',
     entityId: BUSINESS_ID,
-    summary: `Restored ${restoredCount} master records from backup (${payload.exportedAt})`,
+    summary: clipNonEmpty(`Restored ${restoredCount} master records from backup (${payload.exportedAt})`, 400, 'Restored backup'),
     createdAt: serverTimestamp(),
   });
 
@@ -2140,19 +3087,16 @@ export async function fetchAuditLogs(): Promise<AuditLogRecord[]> {
     const q = query(
       collection(db, 'audit_logs'),
       where('businessId', '==', BUSINESS_ID),
-      orderBy('createdAt', 'desc'),
       limit(100)
     );
     const snap = await getDocs(q);
-    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AuditLogRecord, 'id'>) }));
+    const rows = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AuditLogRecord, 'id'>) }));
+    return rows.sort((a, b) => {
+      const aSec = (a.createdAt as { seconds?: number } | undefined)?.seconds ?? 0;
+      const bSec = (b.createdAt as { seconds?: number } | undefined)?.seconds ?? 0;
+      return bSec - aSec;
+    });
   } catch (error) {
-    // Fallback without composite index if needed
-    const q = query(
-      collection(db, 'audit_logs'),
-      where('businessId', '==', BUSINESS_ID),
-      limit(100)
-    );
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AuditLogRecord, 'id'>) }));
+    handleFirestoreError(error, OperationType.LIST, 'audit_logs');
   }
 }
